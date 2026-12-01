@@ -8,6 +8,7 @@ import {
 import { X, SlidersHorizontal, ChevronLeft, ChevronRight } from 'lucide-react'
 import DashboardLayout from '../components/DashboardLayout'
 import { supabase } from '../lib/supabase'
+import { fetchInChunks } from '../lib/dbChunk'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -1614,20 +1615,19 @@ function GraficoPlanejaVsReal({ rows, agrupamento, dataInicio, dataFim, filtros,
       .limit(100000)   // sem isto o Supabase corta em 1.000 linhas (teto padrão)
     if (filtroUnidade) realizadoQ = realizadoQ.eq('unidade_id', filtroUnidade)
 
-    const [pedResult, realizadoResult] = await Promise.all([
-      vids.length
-        ? supabase
-            .from('pedidos')
-            .select('viagem_id, cod_produto, qtde_pallets')
-            .in('viagem_id', vids)
-            .not('cod_produto', 'is', null)
-            .gt('qtde_pallets', 0)
-            .limit(100000)   // sem isto o Supabase corta em 1.000 linhas (teto padrão)
-        : Promise.resolve({ data: [] }),
+    const [pedData, realizadoResult] = await Promise.all([
+      // .in() em lotes: barra de ano/mês pode ter centenas de viagens; numa só
+      // URL estoura o teto de ~24KB do servidor (HTTP 400 engolido).
+      fetchInChunks(vids, chunk =>
+        supabase
+          .from('pedidos')
+          .select('viagem_id, cod_produto, qtde_pallets')
+          .in('viagem_id', chunk)
+          .not('cod_produto', 'is', null)
+          .gt('qtde_pallets', 0)),
       realizadoQ,
     ])
 
-    const pedData      = pedResult.data ?? []
     const realizadoAll = realizadoResult.data ?? []
 
     // Filtra os pedidos "realizado" para o período específico da barra clicada
@@ -2800,10 +2800,12 @@ export default function Dashboard({ mode = 'armazem' }) {
     const furoIds = (rawPedsData ?? []).filter(p => p.status === 'furo').map(p => p.id)
     const jMap = {}
     if (furoIds.length) {
-      const { data: jData } = await supabase
-        .from('pedido_furo_justificativa')
-        .select('pedido_id, motivo_id, cavalo_id')
-        .in('pedido_id', furoIds)
+      // .in() em lotes: furos acumulam no tempo; numa só URL estoura ~24KB → HTTP 400
+      const jData = await fetchInChunks(furoIds, chunk =>
+        supabase
+          .from('pedido_furo_justificativa')
+          .select('pedido_id, motivo_id, cavalo_id')
+          .in('pedido_id', chunk))
       ;(jData ?? []).forEach(j => { jMap[j.pedido_id] = { motivo_id: j.motivo_id, cavalo_id: j.cavalo_id } })
     }
     setFuroJustMap(jMap)
@@ -2832,22 +2834,26 @@ export default function Dashboard({ mode = 'armazem' }) {
       return
     }
 
-    const [{ data: pData }, { data: pedData }, { data: dispData }] = await Promise.all([
-      supabase
-        .from('portaria_atendimentos')
-        .select('viagem_id, dt_entrada, dt_saida')
-        .in('viagem_id', vids)
-        .is('excluido_em', null),
-      supabase
-        .from('pedidos')
-        .select('viagem_id, codigo_fabrica')
-        .in('viagem_id', vids)
-        .not('codigo_fabrica', 'is', null)
-        .limit(100000),   // sem isto o Supabase corta em 1.000 linhas (teto padrão)
-      supabase
-        .from('viagens_dispersao')
-        .select('viagem_id, metrica')
-        .in('viagem_id', vids),
+    // .in() em lotes: vids = todas as viagens do intervalo (pode ser um ano);
+    // numa só URL estoura o teto de ~24KB do servidor (HTTP 400 engolido).
+    const [pData, pedData, dispData] = await Promise.all([
+      fetchInChunks(vids, chunk =>
+        supabase
+          .from('portaria_atendimentos')
+          .select('viagem_id, dt_entrada, dt_saida')
+          .in('viagem_id', chunk)
+          .is('excluido_em', null)),
+      fetchInChunks(vids, chunk =>
+        supabase
+          .from('pedidos')
+          .select('viagem_id, codigo_fabrica')
+          .in('viagem_id', chunk)
+          .not('codigo_fabrica', 'is', null)),
+      fetchInChunks(vids, chunk =>
+        supabase
+          .from('viagens_dispersao')
+          .select('viagem_id, metrica')
+          .in('viagem_id', chunk)),
     ])
 
     const pMap = {}

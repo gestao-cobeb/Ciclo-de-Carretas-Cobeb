@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react'
 import { Trash2, CheckSquare, Square, AlertTriangle, Clock, Truck, Unlock, X, Factory, ShoppingCart } from 'lucide-react'
 import AdminLayout from '../components/AdminLayout'
 import { supabase } from '../lib/supabase'
+import { fetchInChunks } from '../lib/dbChunk'
 import { useAuth } from '../contexts/AuthContext'
 
 function formatTs(iso) {
@@ -82,10 +83,12 @@ export default function Historico() {
     // Busca pedidos separadamente para evitar conflito de RLS no join aninhado
     let viagensComPedidos = viagensRaw
     if (viagensRaw.length) {
-      const { data: peds } = await supabase
-        .from('pedidos')
-        .select('viagem_id, numero_pedido, fabrica')
-        .in('viagem_id', viagensRaw.map(x => x.id))
+      // .in() em lotes: mandar os ~600+ ids numa só URL estoura o teto de ~24KB → HTTP 400
+      const peds = await fetchInChunks(viagensRaw.map(x => x.id), chunk =>
+        supabase
+          .from('pedidos')
+          .select('viagem_id, numero_pedido, fabrica')
+          .in('viagem_id', chunk))
       if (peds?.length) {
         const porViagem = {}
         const fabricasPorViagem = {}

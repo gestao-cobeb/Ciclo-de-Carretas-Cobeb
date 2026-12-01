@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import DashboardLayout from '../components/DashboardLayout'
 import { supabase } from '../lib/supabase'
+import { fetchInChunks } from '../lib/dbChunk'
 import * as XLSX from 'xlsx'
 import { SlidersHorizontal } from 'lucide-react'
 
@@ -216,16 +217,20 @@ export default function DashboardComercial() {
       const pm  = {}   // viagem_id → placa
       const vim = {}   // viagem_id → info de status
       if (viagemIds.length) {
-        const [{ data: viagens }, { data: agends }] = await Promise.all([
-          supabase
-            .from('viagens')
-            .select('id, cavalo_id, status, created_at, dt_saida_revenda, dt_chegada_fabrica, dt_saida_fabrica, dt_chegada_revenda')
-            .in('id', viagemIds),
-          supabase
-            .from('agendamentos')
-            .select('viagem_id, data_agendamento, bloco')
-            .in('viagem_id', viagemIds)
-            .neq('status', 'cancelado'),
+        // .in() em lotes: um intervalo amplo gera centenas de viagemIds e, numa
+        // só URL, estoura o teto de ~24KB do servidor (HTTP 400 engolido).
+        const [viagens, agends] = await Promise.all([
+          fetchInChunks(viagemIds, chunk =>
+            supabase
+              .from('viagens')
+              .select('id, cavalo_id, status, created_at, dt_saida_revenda, dt_chegada_fabrica, dt_saida_fabrica, dt_chegada_revenda')
+              .in('id', chunk)),
+          fetchInChunks(viagemIds, chunk =>
+            supabase
+              .from('agendamentos')
+              .select('viagem_id, data_agendamento, bloco')
+              .in('viagem_id', chunk)
+              .neq('status', 'cancelado')),
         ])
 
         const agendMap = {}

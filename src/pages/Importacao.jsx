@@ -6,6 +6,7 @@ import {
 import * as XLSX from 'xlsx'
 import AdminLayout from '../components/AdminLayout'
 import { supabase } from '../lib/supabase'
+import { fetchInChunks } from '../lib/dbChunk'
 import { useAuth } from '../contexts/AuthContext'
 import { lerLinhasComCelulas, textoIdCelula, numeroCelula } from '../lib/planilha'
 
@@ -340,10 +341,13 @@ export default function Importacao() {
 
       let viagensAlteradas = []
       if (viagensAlteradasIds.size) {
-        const { data } = await supabase
-          .from('viagens')
-          .select('id, carreta:carretas(placa), cavalo:cavalos(placa)')
-          .in('id', [...viagensAlteradasIds])
+        // .in() em lotes (igual aos irmãos acima): muitos ids numa só URL
+        // estouram o teto de ~24KB do servidor (HTTP 400 engolido).
+        const data = await fetchInChunks([...viagensAlteradasIds], chunk =>
+          supabase
+            .from('viagens')
+            .select('id, carreta:carretas(placa), cavalo:cavalos(placa)')
+            .in('id', chunk))
         viagensAlteradas = (data ?? []).map(v =>
           [v.carreta?.placa, v.cavalo?.placa].filter(Boolean).join('/') || v.id
         )

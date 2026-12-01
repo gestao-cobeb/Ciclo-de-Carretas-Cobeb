@@ -3,6 +3,7 @@ import { AlertTriangle, LogOut, LayoutGrid, Search, Check } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { supabase } from '../lib/supabase'
+import { fetchInChunks } from '../lib/dbChunk'
 
 const fmtInt = n => Number(n || 0).toLocaleString('pt-BR', { maximumFractionDigits: 0 })
 const fmtHl  = n => Number(n || 0).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })
@@ -74,10 +75,13 @@ export default function JustificativaFuro() {
     const ids = pedList.map(p => p.id)
     const jMap = {}
     if (ids.length) {
-      const { data: js } = await supabase
-        .from('pedido_furo_justificativa')
-        .select('pedido_id, motivo_id, observacao, cavalo_id')
-        .in('pedido_id', ids)
+      // .in() em lotes: furos acumulam no tempo (sem filtro de data); numa só
+      // URL os ids estouram o teto de ~24KB do servidor (HTTP 400 engolido).
+      const js = await fetchInChunks(ids, chunk =>
+        supabase
+          .from('pedido_furo_justificativa')
+          .select('pedido_id, motivo_id, observacao, cavalo_id')
+          .in('pedido_id', chunk))
       ;(js ?? []).forEach(j => { jMap[j.pedido_id] = { motivo_id: j.motivo_id ?? '', observacao: j.observacao ?? '', cavalo_id: j.cavalo_id ?? '' } })
     }
 

@@ -5,6 +5,7 @@ import {
   Unlink2, Truck, Trash2, Plus,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import { fetchInChunks } from '../lib/dbChunk'
 import { useAuth } from '../contexts/AuthContext'
 import AdminLayout from '../components/AdminLayout'
 
@@ -86,10 +87,12 @@ export default function Pedidos() {
     let viagemStatusMap = {}
     const viagemIds = [...new Set(pedidosList.map(p => p.viagem_id).filter(Boolean))]
     if (viagemIds.length > 0) {
-      const { data: viagens } = await supabase
-        .from('viagens')
-        .select('id, cavalo_id, status')
-        .in('id', viagemIds)
+      // .in() em lotes: ~600+ ids numa só URL estoura o teto de ~24KB → HTTP 400
+      const viagens = await fetchInChunks(viagemIds, chunk =>
+        supabase
+          .from('viagens')
+          .select('id, cavalo_id, status')
+          .in('id', chunk))
 
       const cavaloIds = [...new Set((viagens ?? []).map(v => v.cavalo_id).filter(Boolean))]
       if (cavaloIds.length > 0) {

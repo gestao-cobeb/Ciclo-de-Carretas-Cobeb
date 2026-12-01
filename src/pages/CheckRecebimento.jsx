@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react'
 import { ClipboardCheck, Search, X, ChevronDown, ChevronUp, RefreshCw, Download, FileText, ShoppingCart } from 'lucide-react'
 import AdminLayout from '../components/AdminLayout'
 import { supabase } from '../lib/supabase'
+import { fetchInChunks } from '../lib/dbChunk'
 import { gerarNRIPdf } from '../lib/nriPdf'
 
 function ptDate(iso) {
@@ -27,24 +28,6 @@ function calcCaixas(qtdeRecebida, pedido) {
   const cx  = Number(pedido.qtde_skus)
   if (!rec || !pal) return null
   return Math.round(rec * (cx / pal))
-}
-
-// Consulta `.in('col', ids)` em lotes. Mandar centenas de UUIDs numa única
-// URL estoura o teto de ~24KB do servidor (HTTP 400) e, como o supabase-js
-// engole o erro, a tela ficava com conferência/NRI VAZIAS sem avisar — a
-// família "falha vira nada aconteceu" deste sistema. 150 ids ≈ 5,7KB de URL,
-// bem abaixo do teto. queryFn recebe cada lote e devolve uma Promise do supabase.
-async function fetchInChunks(ids, queryFn, chunkSize = 150) {
-  if (!ids || ids.length === 0) return []
-  const lotes = []
-  for (let i = 0; i < ids.length; i += chunkSize) lotes.push(ids.slice(i, i + chunkSize))
-  const partes = await Promise.all(lotes.map(queryFn))
-  const out = []
-  for (const { data, error } of partes) {
-    if (error) throw error            // NÃO engolir: erro tem que aparecer na tela
-    if (data) out.push(...data)
-  }
-  return out
 }
 
 const selCls   = 'bg-white border border-cobeb-border rounded-xl px-3 py-2 text-cobeb-text text-xs focus:outline-none focus:border-cobeb-blue appearance-none cursor-pointer'
