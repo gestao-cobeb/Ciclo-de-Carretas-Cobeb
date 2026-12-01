@@ -27,6 +27,12 @@ function fmtTs(iso) {
   )
 }
 
+function fmtAgendamento(data, bloco) {
+  if (!data) return '—'
+  const dia = new Date(data + 'T12:00:00').toLocaleDateString('pt-BR')
+  return bloco ? `${dia} ${bloco}` : dia
+}
+
 const selCls  = 'bg-white border border-cobeb-border rounded-xl px-3 py-2 text-cobeb-text text-xs focus:outline-none focus:border-cobeb-blue appearance-none cursor-pointer'
 const dateCls = 'flex-1 bg-white border border-cobeb-border rounded-xl px-3 py-1.5 text-cobeb-text text-xs focus:outline-none focus:border-cobeb-blue [color-scheme:light]'
 
@@ -38,6 +44,8 @@ const COLS = [
   { label: 'Cavalo',             key: 'cavalo',               min: 90  },
   { label: 'NF',                  key: 'nf',                   min: 100 },
   { label: 'Fábrica',            key: 'fabrica',              min: 160 },
+  { label: 'Motorista',          key: 'motorista',            min: 160 },
+  { label: 'Agendamento Revenda', key: 'agendamento_revenda', min: 160 },
   { label: 'Revenda (CD)',       key: 'revenda',              min: 150 },
   { label: 'Turno',              key: 'turno',                min: 82  },
   { label: 'Saída Revenda',      key: 'dt_saida_revenda',     min: 128 },
@@ -83,6 +91,8 @@ function cellValue(row, key) {
     case 'cavalo':             return row.placa_cavalo            ?? '—'
     case 'nf':                 return row.numero_nf               ?? '—'
     case 'fabrica':            return row.fabricas                ?? '—'
+    case 'motorista':          return row.motorista_nome          ?? '—'
+    case 'agendamento_revenda': return fmtAgendamento(row.agendamento_data, row.agendamento_bloco)
     case 'revenda':            return row.unidade_nome            ?? '—'
     case 'turno':              return row.turno                   ?? '—'
     case 'dt_saida_revenda':   return fmtTs(row.dt_saida_revenda)
