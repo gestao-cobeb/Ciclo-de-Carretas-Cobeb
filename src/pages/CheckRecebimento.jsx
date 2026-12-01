@@ -29,6 +29,24 @@ function calcCaixas(qtdeRecebida, pedido) {
   return Math.round(rec * (cx / pal))
 }
 
+// Consulta `.in('col', ids)` em lotes. Mandar centenas de UUIDs numa única
+// URL estoura o teto de ~24KB do servidor (HTTP 400) e, como o supabase-js
+// engole o erro, a tela ficava com conferência/NRI VAZIAS sem avisar — a
+// família "falha vira nada aconteceu" deste sistema. 150 ids ≈ 5,7KB de URL,
+// bem abaixo do teto. queryFn recebe cada lote e devolve uma Promise do supabase.
+async function fetchInChunks(ids, queryFn, chunkSize = 150) {
+  if (!ids || ids.length === 0) return []
+  const lotes = []
+  for (let i = 0; i < ids.length; i += chunkSize) lotes.push(ids.slice(i, i + chunkSize))
+  const partes = await Promise.all(lotes.map(queryFn))
+  const out = []
+  for (const { data, error } of partes) {
+    if (error) throw error            // NÃO engolir: erro tem que aparecer na tela
+    if (data) out.push(...data)
+  }
+  return out
+}
+
 const selCls   = 'bg-white border border-cobeb-border rounded-xl px-3 py-2 text-cobeb-text text-xs focus:outline-none focus:border-cobeb-blue appearance-none cursor-pointer'
 const pillBase = 'px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors border'
 const pillOn   = 'bg-cobeb-navy border-orange-500 text-white'
@@ -44,6 +62,7 @@ export default function CheckRecebimento() {
   const [filtFabrica,  setFiltFabrica] = useState('')
   const [search,       setSearch]      = useState('')
   const [baixandoNRI,  setBaixandoNRI] = useState(null)
+  const [erro,         setErro]        = useState(null)
 
   useEffect(() => { load() }, [])
 
@@ -64,49 +83,49 @@ export default function CheckRecebimento() {
   async function load(silent = false) {
     if (!silent) setLoading(true)
     if (!silent) setExpanded(new Set())
+    try {
 
     // 1. Tarefas com conferência iniciada ou concluída
-    const { data: tarefas } = await supabase
+    const { data: tarefas, error: errTarefas } = await supabase
       .from('tarefas')
       .select('id, numero_nf, status, unidade_id, viagem_id, unidade:unidades(id, nome, cidade, codigo)')
       .in('status', ['concluida', 'aguardando_conferencia'])
       .order('created_at', { ascending: false })
+    if (errTarefas) throw errTarefas
 
     const lista = tarefas ?? []
 
     const tarefaIds = lista.map(t => t.id)
     const viagemIds = [...new Set(lista.map(t => t.viagem_id).filter(Boolean))]
 
-    const [{ data: pedidos }, { data: itens }, { data: viagens }, { data: unis }, { data: emissoes }, { data: anos }] = await Promise.all([
-      viagemIds.length
-        ? supabase.from('pedidos')
-            .select('id, cod_produto, descricao, embalagem, qtde_pallets, qtde_skus, fabrica, numero_pedido, viagem_id')
-            .in('viagem_id', viagemIds)
-            .neq('status', 'cancelado')
-        : { data: [] },
-      tarefaIds.length
-        ? supabase.from('conferencia_itens')
-            .select('id, tarefa_id, pedido_id, qtde_recebida, data_validade')
-            .in('tarefa_id', tarefaIds)
-        : { data: [] },
-      viagemIds.length
-        ? supabase.from('viagens')
-            .select('id, dt_chegada_revenda, carreta:carretas(placa), cavalo:cavalos(placa), motorista:profiles(nome)')
-            .in('id', viagemIds)
-        : { data: [] },
+    // Consultas filhas em LOTES: mandar os ~670 ids numa só URL estourava o teto
+    // do servidor (HTTP 400) e deixava conferência/NRI vazias sem erro visível.
+    const [pedidos, itens, viagens, { data: unis, error: errUnis }, emissoes, anos] = await Promise.all([
+      fetchInChunks(viagemIds, chunk =>
+        supabase.from('pedidos')
+          .select('id, cod_produto, descricao, embalagem, qtde_pallets, qtde_skus, fabrica, numero_pedido, viagem_id')
+          .in('viagem_id', chunk)
+          .neq('status', 'cancelado')),
+      fetchInChunks(tarefaIds, chunk =>
+        supabase.from('conferencia_itens')
+          .select('id, tarefa_id, pedido_id, qtde_recebida, data_validade')
+          .in('tarefa_id', chunk)),
+      fetchInChunks(viagemIds, chunk =>
+        supabase.from('viagens')
+          .select('id, dt_chegada_revenda, carreta:carretas(placa), cavalo:cavalos(placa), motorista:profiles(nome)')
+          .in('id', chunk)),
       supabase.from('unidades').select('id, nome, cidade, codigo').order('nome'),
-      tarefaIds.length
-        ? supabase.from('nri_emissoes')
-            .select('*')
-            .in('tarefa_id', tarefaIds)
-            .order('created_at', { ascending: false })
-        : { data: [] },
-      tarefaIds.length
-        ? supabase.from('anomalias')
-            .select('id, tarefa_id, pedido_id, tipo, substituto_codigo, substituto_descricao, substituto_qtde_pallets, substituto_qtde_caixas, substituto_data_validade')
-            .in('tarefa_id', tarefaIds)
-        : { data: [] },
+      fetchInChunks(tarefaIds, chunk =>
+        supabase.from('nri_emissoes')
+          .select('*')
+          .in('tarefa_id', chunk)
+          .order('created_at', { ascending: false })),
+      fetchInChunks(tarefaIds, chunk =>
+        supabase.from('anomalias')
+          .select('id, tarefa_id, pedido_id, tipo, substituto_codigo, substituto_descricao, substituto_qtde_pallets, substituto_qtde_caixas, substituto_data_validade')
+          .in('tarefa_id', chunk)),
     ])
+    if (errUnis) throw errUnis
 
     // Mapas de lookup
     const pedsByViagem = {}
@@ -194,16 +213,16 @@ export default function CheckRecebimento() {
       })
 
     // ── Marketplace: tarefas com NRI emitida (qualquer status) ──────────────
-    const { data: marketRaw } = await supabase
+    const { data: marketRaw, error: errMarket } = await supabase
       .from('tarefas')
       .select('id, numero_nf, status, unidade_id, tipo, placa_cavalo, placa_carreta, unidade:unidades(id, nome, cidade, codigo)')
       .eq('tipo', 'marketplace')
       .order('created_at', { ascending: false })
+    if (errMarket) throw errMarket
 
     const marketIds = (marketRaw ?? []).map(t => t.id)
-    const { data: marketNris } = marketIds.length > 0
-      ? await supabase.from('nri_emissoes').select('*').in('tarefa_id', marketIds).order('created_at', { ascending: false })
-      : { data: [] }
+    const marketNris = await fetchInChunks(marketIds, chunk =>
+      supabase.from('nri_emissoes').select('*').in('tarefa_id', chunk).order('created_at', { ascending: false }))
 
     const seenMarket = new Set()
     const marketEmissoes = (marketNris ?? []).filter(e => {
@@ -245,7 +264,14 @@ export default function CheckRecebimento() {
     const allGrupos = [...result, ...marketGrupos].sort((a, b) => (b.data ?? '').localeCompare(a.data ?? ''))
     setGrupos(allGrupos)
     setUnidades(unis ?? [])
-    if (!silent) setLoading(false)
+    setErro(null)
+    } catch (e) {
+      // Nesta tela, erro engolido vira "não conferido / sem NRI" falso. Mostra.
+      console.error('Erro ao carregar Check de Recebimento:', e)
+      setErro(e?.message || 'Falha ao carregar as conferências. Tente atualizar.')
+    } finally {
+      if (!silent) setLoading(false)
+    }
   }
 
   const fabricas = useMemo(
@@ -431,6 +457,13 @@ export default function CheckRecebimento() {
   return (
     <AdminLayout title="Check de Recebimento" subheader={filtrosJSX}>
       <div className="max-w-lg mx-auto">
+
+        {/* Erro de carregamento — não deixar falha virar "nada aconteceu" */}
+        {erro && (
+          <div className="mx-4 mt-4 px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-600 text-xs font-medium">
+            {erro}
+          </div>
+        )}
 
         {/* Lista */}
         {loading ? (
