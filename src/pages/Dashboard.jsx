@@ -7,6 +7,7 @@ import {
 } from 'recharts'
 import { X, SlidersHorizontal, ChevronLeft, ChevronRight } from 'lucide-react'
 import DashboardLayout from '../components/DashboardLayout'
+import GraficosAgenteMarcacao from '../components/GraficosAgenteMarcacao'
 import { supabase } from '../lib/supabase'
 import { fetchInChunks } from '../lib/dbChunk'
 
@@ -3382,6 +3383,7 @@ export default function Dashboard({ mode = 'armazem' }) {
             )}
             {mode === 'puxada' && (
               <>
+                <GraficosAgenteMarcacao />
                 <GraficoFuroPct data={dadosFuroPct} filtros={descFiltrosFuro} lbl={lbl} />
                 <GraficoFuroMotivosResp
                   motivos={dadosFuroDetalhe.motivos}

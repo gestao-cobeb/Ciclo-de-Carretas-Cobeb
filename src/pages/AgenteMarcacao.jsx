@@ -1,0 +1,670 @@
+import { useState, useEffect, useMemo, useCallback, Fragment } from 'react'
+import {
+  PackageSearch, LogOut, LayoutGrid, RefreshCw, AlertCircle, Target, CheckCircle2, CalendarRange, Plus, Trash2, Truck,
+} from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { useAuth } from '../contexts/AuthContext'
+import { supabase } from '../lib/supabase'
+import { carregarDadosMarcacao, carregarMarcacaoValidacao } from '../lib/marcacao/loader'
+import { sugerirPuxadaDiaria, validarMarcacao, montarCarros } from '../lib/marcacao/calculo'
+
+const fmt = (n) => Number(n ?? 0).toLocaleString('pt-BR', { maximumFractionDigits: 1 })
+const nd = (v) => (v == null || v >= 999 ? '—' : fmt(v))   // dias
+const nc = (v) => (v == null ? '—' : fmt(v))                // caixas
+
+// Cor da cobertura (dias) vs política. Folga de 2 dias (lead time): dá atenção
+// antes de chegar no limite. azul=excesso · vermelho=perto do mín · amarelo=perto
+// do obj · verde=saudável.
+function corDias(dias, min, obj, max) {
+  if (dias == null || dias >= 999) return 'text-slate-500'
+  if (max != null && max < 999 && dias > max) return 'bg-blue-100 text-blue-700 font-semibold'
+  if (dias <= (min ?? 0) + 2) return 'bg-red-100 text-red-700 font-semibold'
+  if (dias <= (obj ?? 7) + 2) return 'bg-amber-100 text-amber-700 font-semibold'
+  return 'bg-emerald-100 text-emerald-700 font-semibold'
+}
+
+// Uma linha de sugestão (reusada na visão Lista e na Por Fábrica).
+function Linha({ s, nomeCD }) {
+  return (
+    <tr className="border-b border-slate-50 hover:bg-slate-50">
+      <td className="px-2 py-1.5">
+        <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full border ${URG[s.urgencia]?.cls ?? ''}`}>{s.urgencia}</span>
+      </td>
+      <td className="px-2 py-1.5 text-slate-500 whitespace-nowrap">{nomeCD[s.unidade_id] ?? '—'}</td>
+      <td className="px-2 py-1.5 text-slate-500 whitespace-nowrap">{s.fabrica || '—'}</td>
+      <td className="px-2 py-1.5 font-mono text-slate-600">{s.sku}</td>
+      <td className="px-2 py-1.5 text-cobeb-text min-w-[180px]">
+        {s.descricao}
+        {s.cesta_foco && <span className="ml-1 text-[9px] font-bold text-orange-600 align-middle">★ CESTA</span>}
+      </td>
+      <td className="px-2 py-1.5 text-slate-500 whitespace-nowrap">{s.embalagem}</td>
+      <td className="px-2 py-1.5 text-center text-slate-500">{s.curva}</td>
+      <td className="px-2 py-1.5 text-right tabular-nums text-slate-600">{nc(s.estoque_cx)}</td>
+      <td className="px-2 py-1.5 text-right tabular-nums text-slate-400">{s.d0_caixas ? fmt(s.d0_caixas) : '—'}</td>
+      <td className="px-2 py-1.5 text-right tabular-nums text-slate-400">{s.d1_caixas ? fmt(s.d1_caixas) : '—'}</td>
+      <td className="px-2 py-1.5 text-right tabular-nums text-slate-600">{nc(s.saldo_efetivo_cx)}</td>
+      <td className={`px-2 py-1.5 text-right tabular-nums ${corDias(s.dias_atual, s.min_dias, s.obj_dias, s.max_dias)}`}>{nd(s.dias_atual)}</td>
+      <td className={`px-2 py-1.5 text-right tabular-nums ${corDias(s.dias_com_d01, s.min_dias, s.obj_dias, s.max_dias)}`}>{nd(s.dias_com_d01)}</td>
+      <td className="px-2 py-1.5 text-right tabular-nums text-slate-600">{nc(s.venda_dia_cx)}</td>
+      <td className="px-2 py-1.5 text-right tabular-nums text-slate-500">{nc(s.venda_pond_cx)}</td>
+      <td className="px-2 py-1.5 text-center whitespace-nowrap">
+        {s.venda_tendencia === 'alta' && <span className="text-emerald-600 font-bold" title="vendendo mais que a média de 3 meses">▲ {fmt(s.venda_delta_pct)}%</span>}
+        {s.venda_tendencia === 'baixa' && <span className="text-red-600 font-bold" title="vendendo menos que a média de 3 meses">▼ {fmt(s.venda_delta_pct)}%</span>}
+        {s.venda_tendencia === 'estavel' && <span className="text-slate-400" title="em linha com a média de 3 meses">≈</span>}
+        {!s.venda_tendencia && <span className="text-slate-300">—</span>}
+      </td>
+      <td className="px-2 py-1.5 text-center tabular-nums text-slate-400 whitespace-nowrap">
+        {fmt(s.min_dias)}/{fmt(s.obj_dias)}/{fmt(s.max_dias)}
+      </td>
+      <td className="px-2 py-1.5 text-right tabular-nums font-black text-cobeb-navy">{s.paletes_sugeridos || '—'}</td>
+    </tr>
+  )
+}
+
+// Ordem e estilo das urgências
+const URG = {
+  'CRÍTICO':       { ordem: 0, cls: 'bg-red-100 text-red-700 border-red-200' },
+  'ALTO':          { ordem: 1, cls: 'bg-orange-100 text-orange-700 border-orange-200' },
+  'MÉDIO':         { ordem: 2, cls: 'bg-amber-100 text-amber-700 border-amber-200' },
+  'SAZ.ALTA':      { ordem: 3, cls: 'bg-purple-100 text-purple-700 border-purple-200' },
+  'OK':            { ordem: 4, cls: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
+  'SEM HISTÓRICO': { ordem: 5, cls: 'bg-slate-100 text-slate-600 border-slate-200' },
+}
+const ACIONAVEIS = new Set(['CRÍTICO', 'ALTO', 'MÉDIO', 'SAZ.ALTA'])
+
+const TEND = {
+  bloqueio: { label: 'Bloqueio (fora do plano)', cls: 'bg-red-100 text-red-700 border-red-200' },
+  alta: { label: 'Alta (alvo = máximo)', cls: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
+  queda: { label: 'Queda (alvo = objetivo)', cls: 'bg-amber-100 text-amber-700 border-amber-200' },
+}
+const dtBR = (d) => (d ? String(d).slice(0, 10).split('-').reverse().join('/') : '—')
+
+const hojeISO = () => {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+// Cor do status da validação da marcação.
+function corStatus(status) {
+  if (!status) return 'bg-slate-100 text-slate-600 border-slate-200'
+  if (status.includes('RUPTURA')) return 'bg-red-100 text-red-700 border-red-200'
+  if (status === 'EXCESSO') return 'bg-blue-100 text-blue-700 border-blue-200'
+  if (status.includes('ABAIXO')) return 'bg-amber-100 text-amber-700 border-amber-200'
+  return 'bg-emerald-100 text-emerald-700 border-emerald-200'
+}
+
+export default function AgenteMarcacao() {
+  const { profile, signOut, modoVisao, setModoVisao } = useAuth()
+  const navigate = useNavigate()
+
+  const [aba, setAba] = useState('sugestao')
+  const [unidades, setUnidades] = useState([])
+  const [unidadeSel, setUnidadeSel] = useState('')      // '' = todos os CDs
+  const [loading, setLoading] = useState(false)
+  const [erro, setErro] = useState(null)
+  const [sugestoes, setSugestoes] = useState([])
+  const [dataRef, setDataRef] = useState(null)
+  const [mostrarTodos, setMostrarTodos] = useState(false)
+  const [porFabrica, setPorFabrica] = useState(false)
+  const [capacidade, setCapacidade] = useState(28)
+  // Validar Marcação
+  const [dataVal, setDataVal] = useState(hojeISO())
+  const [valLoading, setValLoading] = useState(false)
+  const [valErro, setValErro] = useState(null)
+  const [resultados, setResultados] = useState([])
+  // Sazonalidade
+  const sazVazio = { unidade_id: '', sku: '', descricao: '', tendencia: 'bloqueio', data_inicio: '', data_fim: '', observacao: '' }
+  const [sazList, setSazList] = useState([])
+  const [sazLoading, setSazLoading] = useState(false)
+  const [sazErro, setSazErro] = useState(null)
+  const [sazForm, setSazForm] = useState(sazVazio)
+  const [sazSalvando, setSazSalvando] = useState(false)
+
+  const nomeCD = useMemo(() => {
+    const m = {}
+    unidades.forEach((u) => { m[u.id] = u.nome })
+    return m
+  }, [unidades])
+
+  const carregar = useCallback(async (unidadeId) => {
+    setLoading(true); setErro(null)
+    try {
+      const dados = await carregarDadosMarcacao(supabase, { unidadeId: unidadeId || undefined })
+      setSugestoes(sugerirPuxadaDiaria(dados))
+      setDataRef(dados._data_ref)
+    } catch (e) {
+      // "falha vira nada aconteceu" é o pecado deste sistema: mostrar sempre o erro.
+      setErro(e?.message ?? 'Erro ao carregar os dados.')
+      setSugestoes([])
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    supabase.from('unidades').select('id, nome').eq('tipo', 'revenda').eq('ativo', true).order('nome')
+      .then(({ data }) => setUnidades(data ?? []))
+  }, [])
+
+  useEffect(() => { carregar(unidadeSel) }, [unidadeSel, carregar])
+
+  const carregarValidacao = useCallback(async (unidadeId, data) => {
+    setValLoading(true); setValErro(null)
+    try {
+      const [dados, marc] = await Promise.all([
+        carregarDadosMarcacao(supabase, { unidadeId: unidadeId || undefined }),
+        carregarMarcacaoValidacao(supabase, { unidadeId: unidadeId || undefined, data }),
+      ])
+      setResultados(validarMarcacao(marc, dados, new Set(), { hoje: new Date() }))
+    } catch (e) {
+      setValErro(e?.message ?? 'Erro ao validar a marcação.')
+      setResultados([])
+    } finally {
+      setValLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (aba === 'validar') carregarValidacao(unidadeSel, dataVal)
+  }, [aba, unidadeSel, dataVal, carregarValidacao])
+
+  const valKpis = useMemo(() => {
+    const c = { OK: 0, EXCESSO: 0, ABAIXO: 0, RUPTURA: 0, paletes: 0 }
+    for (const r of resultados) {
+      c.paletes += r.qtd_paletes_marcado || 0
+      if (r.status.includes('RUPTURA')) c.RUPTURA++
+      else if (r.status === 'EXCESSO') c.EXCESSO++
+      else if (r.status.includes('ABAIXO')) c.ABAIXO++
+      else c.OK++
+    }
+    return c
+  }, [resultados])
+
+  // ── Sazonalidade ────────────────────────────────────────────────────────
+  const carregarSaz = useCallback(async () => {
+    setSazLoading(true); setSazErro(null)
+    const { data, error } = await supabase.from('marc_sazonalidade')
+      .select('id, unidade_id, revenda, sku, descricao, tendencia, data_inicio, data_fim, observacao')
+      .order('created_at', { ascending: false })
+    if (error) setSazErro(error.message)
+    setSazList(data ?? [])
+    setSazLoading(false)
+  }, [])
+
+  useEffect(() => { if (aba === 'sazonalidade') carregarSaz() }, [aba, carregarSaz])
+
+  async function buscarDescricaoSaz(sku) {
+    const cod = String(sku || '').trim()
+    if (!cod) return
+    const { data } = await supabase.from('produtos_catalogo').select('descricao').eq('codigo', cod).maybeSingle()
+    setSazForm((f) => ({ ...f, descricao: data?.descricao ?? '' }))
+  }
+
+  async function salvarSaz() {
+    if (!sazForm.sku.trim() || !sazForm.tendencia) { setSazErro('Informe o código e a tendência.'); return }
+    setSazSalvando(true); setSazErro(null)
+    try {
+      const alvo = sazForm.unidade_id ? [sazForm.unidade_id] : unidades.map((u) => u.id)
+      if (!alvo.length) throw new Error('Nenhum CD disponível.')
+      const base = {
+        sku: sazForm.sku.trim(), descricao: sazForm.descricao || null, tendencia: sazForm.tendencia,
+        data_inicio: sazForm.data_inicio || null, data_fim: sazForm.data_fim || null,
+        observacao: sazForm.observacao || null, criado_por: profile?.id,
+      }
+      const rows = alvo.map((uid) => ({ ...base, unidade_id: uid, revenda: nomeCD[uid] ?? null }))
+      const { error } = await supabase.from('marc_sazonalidade').insert(rows)
+      if (error) throw error
+      setSazForm(sazVazio)
+      await carregarSaz()
+    } catch (e) {
+      setSazErro(e.message || 'Erro ao salvar.')
+    } finally {
+      setSazSalvando(false)
+    }
+  }
+
+  async function excluirSaz(id) {
+    await supabase.from('marc_sazonalidade').delete().eq('id', id)
+    await carregarSaz()
+  }
+
+  const visiveis = useMemo(
+    () => (mostrarTodos ? sugestoes : sugestoes.filter((s) => ACIONAVEIS.has(s.urgencia))),
+    [sugestoes, mostrarTodos],
+  )
+
+  const kpis = useMemo(() => {
+    const c = {}
+    sugestoes.forEach((s) => { c[s.urgencia] = (c[s.urgencia] ?? 0) + 1 })
+    const paletesTotal = sugestoes.reduce((a, s) => a + (s.paletes_sugeridos || 0), 0)
+    return { c, paletesTotal }
+  }, [sugestoes])
+
+  const carros = useMemo(() => montarCarros(sugestoes, Number(capacidade) || 28), [sugestoes, capacidade])
+
+  // Agrupamento por fábrica (ordenado por total de paletes)
+  const grupos = useMemo(() => {
+    if (!porFabrica) return null
+    const m = new Map()
+    for (const s of visiveis) {
+      const f = s.fabrica || '(sem fábrica — importe a Alocação)'
+      if (!m.has(f)) m.set(f, [])
+      m.get(f).push(s)
+    }
+    return [...m.entries()]
+      .map(([fab, rows]) => ({ fab, rows, totalPal: rows.reduce((a, r) => a + (r.paletes_sugeridos || 0), 0) }))
+      .sort((a, b) => b.totalPal - a.totalPal)
+  }, [visiveis, porFabrica])
+
+  return (
+    <div className="min-h-screen bg-[#EBF5FF]">
+      {/* Header */}
+      <header className="sticky top-0 z-40 bg-cobeb-navy border-b border-blue-800 px-3 py-2 sm:px-5 sm:py-3.5 flex items-center justify-between shadow-md shadow-cobeb-navy/20">
+        <div className="flex items-center gap-2 min-w-0">
+          <PackageSearch size={16} className="text-emerald-400 shrink-0" />
+          <p className="text-white text-sm font-semibold truncate">Agente de Marcação</p>
+        </div>
+        <div className="flex items-center gap-1">
+          {modoVisao && (
+            <button onClick={() => { setModoVisao(null); navigate('/selecionar-modulo') }}
+              className="text-cobeb-yellow hover:text-white transition-colors p-1.5 rounded-lg hover:bg-white/10" title="Trocar Módulo">
+              <LayoutGrid size={16} />
+            </button>
+          )}
+          <button onClick={signOut}
+            className="text-blue-300/70 hover:text-white transition-colors p-1.5 rounded-lg hover:bg-white/10" title="Sair">
+            <LogOut size={16} />
+          </button>
+        </div>
+      </header>
+
+      <main className="w-full px-3 sm:px-5 pt-4 pb-12 space-y-4">
+        {/* Abas */}
+        <div className="flex rounded-2xl border border-cobeb-border overflow-hidden text-sm font-semibold bg-white">
+          {[
+            { value: 'sugestao', label: 'Sugestão de Puxada' },
+            { value: 'carros', label: 'Carros' },
+            { value: 'validar', label: 'Validar Marcação' },
+            { value: 'sazonalidade', label: 'Sazonalidade' },
+          ].map(({ value, label }) => (
+            <button key={value} onClick={() => setAba(value)}
+              className={`flex-1 py-2.5 transition-colors ${aba === value ? 'bg-cobeb-navy text-white' : 'text-slate-500 hover:bg-[#EBF5FF]'}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {aba === 'sugestao' && (
+          <>
+            {/* Filtros */}
+            <div className="bg-white rounded-xl border border-cobeb-border p-2 flex flex-wrap items-center gap-2">
+              <select value={unidadeSel} onChange={(e) => setUnidadeSel(e.target.value)}
+                className="border border-cobeb-border rounded-lg px-2.5 py-1 text-xs text-cobeb-text bg-white">
+                <option value="">Todos os CDs</option>
+                {unidades.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
+              </select>
+
+              <button onClick={() => carregar(unidadeSel)} disabled={loading}
+                className="flex items-center gap-1.5 bg-cobeb-navy text-white rounded-lg px-2.5 py-1 text-xs font-semibold hover:bg-cobeb-navy/90 disabled:opacity-50">
+                <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+                Atualizar
+              </button>
+
+              <label className="flex items-center gap-1.5 text-xs text-slate-600 ml-auto">
+                <input type="checkbox" checked={porFabrica} onChange={(e) => setPorFabrica(e.target.checked)} />
+                Agrupar por fábrica
+              </label>
+
+              <label className="flex items-center gap-1.5 text-xs text-slate-600">
+                <input type="checkbox" checked={mostrarTodos} onChange={(e) => setMostrarTodos(e.target.checked)} />
+                Mostrar todos (inclui OK)
+              </label>
+
+              {dataRef && (
+                <span className="text-[11px] text-slate-400 w-full sm:w-auto flex items-center gap-1">
+                  <CalendarRange size={12} /> Estoque de {dataRef.split('-').reverse().join('/')}
+                </span>
+              )}
+            </div>
+
+            {/* Erro */}
+            {erro && (
+              <div className="bg-red-50 border border-red-200 rounded-2xl p-3 flex items-start gap-2 text-sm text-red-700">
+                <AlertCircle size={16} className="shrink-0 mt-0.5" />
+                <span>{erro}</span>
+              </div>
+            )}
+
+            {/* KPIs */}
+            <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+              {['CRÍTICO', 'ALTO', 'MÉDIO', 'SAZ.ALTA'].map((u) => (
+                <div key={u} className={`rounded-xl border px-3 py-1.5 ${URG[u].cls}`}>
+                  <p className="text-[10px] font-semibold uppercase tracking-wide">{u}</p>
+                  <p className="text-lg font-black leading-tight">{kpis.c[u] ?? 0}</p>
+                </div>
+              ))}
+              <div className="rounded-xl border border-cobeb-navy/20 bg-cobeb-navy/5 px-3 py-1.5">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-cobeb-navy flex items-center gap-1"><Target size={11} /> Paletes</p>
+                <p className="text-lg font-black leading-tight text-cobeb-navy">{fmt(kpis.paletesTotal)}</p>
+              </div>
+            </div>
+
+            {/* Tabela */}
+            {loading ? (
+              <div className="flex justify-center py-16">
+                <div className="w-8 h-8 border-2 border-cobeb-navy border-t-transparent rounded-full animate-spin" />
+              </div>
+            ) : visiveis.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-cobeb-border p-8 text-center">
+                <CheckCircle2 size={28} className="text-emerald-500 mx-auto mb-2" />
+                <p className="text-cobeb-text font-semibold text-sm">
+                  {sugestoes.length === 0 ? 'Sem dados de estoque' : 'Nada a marcar agora'}
+                </p>
+                <p className="text-slate-500 text-xs mt-1">
+                  {sugestoes.length === 0
+                    ? 'As tabelas do Painel ainda não foram sincronizadas (ou não há posição para este CD).'
+                    : 'Nenhum SKU em urgência. Marque "Mostrar todos" para ver o portfólio completo.'}
+                </p>
+              </div>
+            ) : (
+              <div className="bg-white rounded-2xl border border-cobeb-border overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="bg-[#EBF5FF] text-slate-600 text-[10px] uppercase tracking-wide">
+                        <th className="text-left px-2 py-1.5 font-semibold">Urgência</th>
+                        <th className="text-left px-2 py-1.5 font-semibold">CD</th>
+                        <th className="text-left px-2 py-1.5 font-semibold">Fábrica</th>
+                        <th className="text-left px-2 py-1.5 font-semibold">SKU</th>
+                        <th className="text-left px-2 py-1.5 font-semibold">Produto</th>
+                        <th className="text-left px-2 py-1.5 font-semibold">Emb.</th>
+                        <th className="text-center px-2 py-1.5 font-semibold">Curva</th>
+                        <th className="text-right px-2 py-1.5 font-semibold">Estoque (cx)</th>
+                        <th className="text-right px-2 py-1.5 font-semibold">D0 hoje (cx)</th>
+                        <th className="text-right px-2 py-1.5 font-semibold">D1 amanhã (cx)</th>
+                        <th className="text-right px-2 py-1.5 font-semibold">Saldo Ef. (cx)</th>
+                        <th className="text-right px-2 py-1.5 font-semibold">Dias Real</th>
+                        <th className="text-right px-2 py-1.5 font-semibold">Dias c/ D0/D1</th>
+                        <th className="text-right px-2 py-1.5 font-semibold">Venda/dia (cx)</th>
+                        <th className="text-right px-2 py-1.5 font-semibold">Venda Pond. (cx)</th>
+                        <th className="text-center px-2 py-1.5 font-semibold">Tend.</th>
+                        <th className="text-center px-2 py-1.5 font-semibold">Min/Obj/Máx</th>
+                        <th className="text-right px-2 py-1.5 font-semibold">Paletes</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {grupos
+                        ? grupos.map((g) => (
+                            <Fragment key={g.fab}>
+                              <tr className="bg-cobeb-navy/5 border-y border-cobeb-navy/10">
+                                <td colSpan={18} className="px-2 py-1.5 font-bold text-cobeb-navy">
+                                  ▶ {g.fab}
+                                  <span className="ml-2 font-normal text-slate-500">· {g.rows.length} SKU · {fmt(g.totalPal)} paletes</span>
+                                </td>
+                              </tr>
+                              {g.rows.map((s) => <Linha key={`${s.unidade_id}|${s.sku}`} s={s} nomeCD={nomeCD} />)}
+                            </Fragment>
+                          ))
+                        : visiveis.map((s) => <Linha key={`${s.unidade_id}|${s.sku}`} s={s} nomeCD={nomeCD} />)}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {aba === 'carros' && (
+          <>
+            {/* Config */}
+            <div className="bg-white rounded-xl border border-cobeb-border p-2 flex flex-wrap items-center gap-3">
+              <select value={unidadeSel} onChange={(e) => setUnidadeSel(e.target.value)}
+                className="border border-cobeb-border rounded-lg px-2.5 py-1 text-xs text-cobeb-text bg-white">
+                <option value="">Todos os CDs</option>
+                {unidades.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
+              </select>
+              <label className="flex items-center gap-1.5 text-xs text-slate-600">
+                Capacidade (pal/carro):
+                <input type="number" min="1" value={capacidade} onChange={(e) => setCapacidade(e.target.value)}
+                  className="border border-cobeb-border rounded-lg px-2 py-1 text-xs w-16" />
+              </label>
+              <span className="text-xs text-slate-500 ml-auto flex items-center gap-1">
+                <Truck size={13} /> {carros.length} carros · {fmt(carros.reduce((a, c) => a + c.total, 0))} paletes
+              </span>
+            </div>
+
+            {loading ? (
+              <div className="flex justify-center py-16"><div className="w-8 h-8 border-2 border-cobeb-navy border-t-transparent rounded-full animate-spin" /></div>
+            ) : carros.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-cobeb-border p-8 text-center text-slate-500 text-sm">
+                Nenhum palete a marcar (ou sem alocação de fábrica). Importe a Alocação e confira a Sugestão de Puxada.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                {carros.map((c) => {
+                  const pct = Math.round(c.ocupacao * 100)
+                  const cor = c.ocupacao >= 0.95 ? '#10b981' : c.ocupacao >= 0.7 ? '#3b82f6' : '#f59e0b'
+                  return (
+                    <div key={c.id} className="bg-white rounded-2xl border border-cobeb-border overflow-hidden">
+                      <div className="bg-cobeb-navy/5 px-3 py-2 border-b border-cobeb-navy/10">
+                        <div className="flex items-center justify-between">
+                          <p className="text-sm font-bold text-cobeb-navy flex items-center gap-1.5"><Truck size={15} /> Carro {c.id}</p>
+                          <span className="text-xs text-slate-500 truncate ml-2">{(c.fabrica || '—')} → {nomeCD[c.unidade_id] || '—'}</span>
+                        </div>
+                        <div className="mt-1.5 flex items-center gap-2">
+                          <div className="flex-1 h-2 bg-slate-200 rounded-full overflow-hidden">
+                            <div className="h-full rounded-full" style={{ width: `${Math.min(100, pct)}%`, background: cor }} />
+                          </div>
+                          <span className="text-xs font-semibold text-cobeb-navy whitespace-nowrap">{fmt(c.total)}/{Number(capacidade) || 28} pl · {pct}%</span>
+                        </div>
+                      </div>
+                      <table className="w-full text-xs">
+                        <tbody>
+                          {c.itens.map((s, i) => (
+                            <tr key={`${s.sku}-${i}`} className="border-b border-slate-50">
+                              <td className="px-3 py-1"><span className={`inline-block text-[9px] font-bold px-1.5 py-0.5 rounded-full border ${URG[s.urgencia]?.cls ?? ''}`}>{s.urgencia}</span></td>
+                              <td className="px-2 py-1 font-mono text-slate-500 whitespace-nowrap">{s.sku}</td>
+                              <td className="px-2 py-1 text-cobeb-text">{s.descricao}{s.cesta_foco && <span className="ml-1 text-[9px] font-bold text-orange-600">★</span>}</td>
+                              <td className="px-3 py-1 text-right font-bold text-cobeb-navy whitespace-nowrap">{fmt(s.pal_no_carro)} pl</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </>
+        )}
+
+        {aba === 'validar' && (
+          <>
+            {/* Filtros */}
+            <div className="bg-white rounded-xl border border-cobeb-border p-2 flex flex-wrap items-center gap-2">
+              <select value={unidadeSel} onChange={(e) => setUnidadeSel(e.target.value)}
+                className="border border-cobeb-border rounded-lg px-2.5 py-1 text-xs text-cobeb-text bg-white">
+                <option value="">Todos os CDs</option>
+                {unidades.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
+              </select>
+              <label className="flex items-center gap-1.5 text-xs text-slate-600">
+                Data da puxada:
+                <input type="date" value={dataVal} onChange={(e) => setDataVal(e.target.value)}
+                  className="border border-cobeb-border rounded-lg px-2 py-1 text-xs text-cobeb-text" />
+              </label>
+              <button onClick={() => carregarValidacao(unidadeSel, dataVal)} disabled={valLoading}
+                className="flex items-center gap-1.5 bg-cobeb-navy text-white rounded-lg px-2.5 py-1 text-xs font-semibold hover:bg-cobeb-navy/90 disabled:opacity-50">
+                <RefreshCw size={13} className={valLoading ? 'animate-spin' : ''} /> Validar
+              </button>
+            </div>
+
+            {valErro && (
+              <div className="bg-red-50 border border-red-200 rounded-2xl p-3 flex items-start gap-2 text-sm text-red-700">
+                <AlertCircle size={16} className="shrink-0 mt-0.5" /> <span>{valErro}</span>
+              </div>
+            )}
+
+            {/* KPIs de status */}
+            <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+              {[['RUPTURA', 'bg-red-100 text-red-700 border-red-200'], ['ABAIXO', 'bg-amber-100 text-amber-700 border-amber-200'], ['EXCESSO', 'bg-blue-100 text-blue-700 border-blue-200'], ['OK', 'bg-emerald-100 text-emerald-700 border-emerald-200']].map(([key, cls]) => (
+                <div key={key} className={`rounded-xl border px-3 py-1.5 ${cls}`}>
+                  <p className="text-[10px] font-semibold uppercase tracking-wide">{key}</p>
+                  <p className="text-lg font-black leading-tight">{valKpis[key] ?? 0}</p>
+                </div>
+              ))}
+              <div className="rounded-xl border border-cobeb-navy/20 bg-cobeb-navy/5 px-3 py-1.5">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-cobeb-navy">Pal. Marcados</p>
+                <p className="text-lg font-black leading-tight text-cobeb-navy">{fmt(valKpis.paletes)}</p>
+              </div>
+            </div>
+
+            {valLoading ? (
+              <div className="flex justify-center py-16"><div className="w-8 h-8 border-2 border-cobeb-navy border-t-transparent rounded-full animate-spin" /></div>
+            ) : resultados.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-cobeb-border p-8 text-center">
+                <CheckCircle2 size={28} className="text-slate-300 mx-auto mb-2" />
+                <p className="text-cobeb-text font-semibold text-sm">Sem marcação nesta data</p>
+                <p className="text-slate-500 text-xs mt-1">Nenhum pedido com puxada em {dataVal.split('-').reverse().join('/')} (para este CD). Confira a data ou importe a BASE.</p>
+              </div>
+            ) : (
+              <div className="bg-white rounded-2xl border border-cobeb-border overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="bg-[#EBF5FF] text-slate-600 text-[10px] uppercase tracking-wide">
+                        <th className="text-left px-2 py-1.5 font-semibold">Status</th>
+                        <th className="text-left px-2 py-1.5 font-semibold">CD</th>
+                        <th className="text-left px-2 py-1.5 font-semibold">Fábrica</th>
+                        <th className="text-left px-2 py-1.5 font-semibold">SKU</th>
+                        <th className="text-left px-2 py-1.5 font-semibold">Produto</th>
+                        <th className="text-right px-2 py-1.5 font-semibold">Pal. Marc.</th>
+                        <th className="text-right px-2 py-1.5 font-semibold">Cx Marc.</th>
+                        <th className="text-right px-2 py-1.5 font-semibold">Est. chegada (cx)</th>
+                        <th className="text-right px-2 py-1.5 font-semibold">Est. após (cx)</th>
+                        <th className="text-right px-2 py-1.5 font-semibold">Dias atual</th>
+                        <th className="text-right px-2 py-1.5 font-semibold">Dias após</th>
+                        <th className="text-center px-2 py-1.5 font-semibold">Min/Obj/Máx</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {resultados.map((r) => (
+                        <tr key={`${r.unidade_id}|${r.sku}`} className="border-b border-slate-50 hover:bg-slate-50">
+                          <td className="px-2 py-1.5">
+                            <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full border ${corStatus(r.status)}`}>{r.status}</span>
+                          </td>
+                          <td className="px-2 py-1.5 text-slate-500 whitespace-nowrap">{nomeCD[r.unidade_id] ?? '—'}</td>
+                          <td className="px-2 py-1.5 text-slate-500 whitespace-nowrap">{r.fabrica || '—'}</td>
+                          <td className="px-2 py-1.5 font-mono text-slate-600">{r.sku}</td>
+                          <td className="px-2 py-1.5 text-cobeb-text min-w-[180px]">{r.descricao}</td>
+                          <td className="px-2 py-1.5 text-right tabular-nums font-semibold text-cobeb-navy">{fmt(r.qtd_paletes_marcado)}</td>
+                          <td className="px-2 py-1.5 text-right tabular-nums text-slate-600">{fmt(r.qtd_caixas_marcado)}</td>
+                          <td className={`px-2 py-1.5 text-right tabular-nums ${r.ruptura_antes ? 'bg-red-100 text-red-700 font-semibold' : 'text-slate-600'}`}>{nc(r.estoque_na_chegada_cx)}</td>
+                          <td className="px-2 py-1.5 text-right tabular-nums text-slate-600">{nc(r.estoque_apos_pull_cx)}</td>
+                          <td className={`px-2 py-1.5 text-right tabular-nums ${corDias(r.dias_atual, r.min_dias, r.obj_dias, r.max_dias)}`}>{nd(r.dias_atual)}</td>
+                          <td className={`px-2 py-1.5 text-right tabular-nums ${corDias(r.dias_apos, r.min_dias, r.obj_dias, r.max_dias)}`}>{nd(r.dias_apos)}</td>
+                          <td className="px-2 py-1.5 text-center tabular-nums text-slate-400 whitespace-nowrap">{fmt(r.min_dias)}/{fmt(r.obj_dias)}/{fmt(r.max_dias)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+        {aba === 'sazonalidade' && (
+          <>
+            {/* Formulário de cadastro */}
+            <div className="bg-white rounded-xl border border-cobeb-border p-3 space-y-2">
+              <p className="text-xs font-semibold text-cobeb-text">Cadastrar sazonalidade</p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <select value={sazForm.unidade_id} onChange={(e) => setSazForm((f) => ({ ...f, unidade_id: e.target.value }))}
+                  className="border border-cobeb-border rounded-lg px-2 py-1 text-xs bg-white">
+                  <option value="">Todos os CDs</option>
+                  {unidades.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
+                </select>
+                <input placeholder="Código (SKU)" value={sazForm.sku}
+                  onChange={(e) => setSazForm((f) => ({ ...f, sku: e.target.value }))}
+                  onBlur={(e) => buscarDescricaoSaz(e.target.value)}
+                  className="border border-cobeb-border rounded-lg px-2 py-1 text-xs" />
+                <input readOnly placeholder="Produto (automático)" value={sazForm.descricao}
+                  className="border border-cobeb-border rounded-lg px-2 py-1 text-xs bg-slate-50 text-slate-500 col-span-2" />
+                <select value={sazForm.tendencia} onChange={(e) => setSazForm((f) => ({ ...f, tendencia: e.target.value }))}
+                  className="border border-cobeb-border rounded-lg px-2 py-1 text-xs bg-white">
+                  <option value="bloqueio">Bloqueio (fora do plano)</option>
+                  <option value="alta">Alta (alvo = máximo)</option>
+                  <option value="queda">Queda (alvo = objetivo)</option>
+                </select>
+                <label className="flex items-center gap-1 text-[11px] text-slate-500">Início
+                  <input type="date" value={sazForm.data_inicio} onChange={(e) => setSazForm((f) => ({ ...f, data_inicio: e.target.value }))}
+                    className="border border-cobeb-border rounded-lg px-1.5 py-1 text-xs flex-1" />
+                </label>
+                <label className="flex items-center gap-1 text-[11px] text-slate-500">Fim
+                  <input type="date" value={sazForm.data_fim} onChange={(e) => setSazForm((f) => ({ ...f, data_fim: e.target.value }))}
+                    className="border border-cobeb-border rounded-lg px-1.5 py-1 text-xs flex-1" />
+                </label>
+                <input placeholder="Observação" value={sazForm.observacao}
+                  onChange={(e) => setSazForm((f) => ({ ...f, observacao: e.target.value }))}
+                  className="border border-cobeb-border rounded-lg px-2 py-1 text-xs" />
+              </div>
+              <div className="flex items-center justify-between">
+                <p className="text-[11px] text-slate-400">Sem datas = vale sempre. Bloqueio tira do plano; alta mira o máximo; queda mira o objetivo.</p>
+                <button onClick={salvarSaz} disabled={sazSalvando}
+                  className="flex items-center gap-1.5 bg-cobeb-navy text-white rounded-lg px-3 py-1 text-xs font-semibold hover:bg-cobeb-navy/90 disabled:opacity-50">
+                  <Plus size={13} /> {sazSalvando ? 'Salvando…' : 'Adicionar'}
+                </button>
+              </div>
+              {sazErro && <div className="text-xs text-red-600 flex items-center gap-1"><AlertCircle size={13} /> {sazErro}</div>}
+            </div>
+
+            {/* Lista */}
+            {sazLoading ? (
+              <div className="flex justify-center py-10"><div className="w-7 h-7 border-2 border-cobeb-navy border-t-transparent rounded-full animate-spin" /></div>
+            ) : sazList.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-cobeb-border p-8 text-center text-slate-500 text-sm">Nenhuma sazonalidade cadastrada.</div>
+            ) : (
+              <div className="bg-white rounded-2xl border border-cobeb-border overflow-hidden">
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="bg-[#EBF5FF] text-slate-600 text-[10px] uppercase tracking-wide">
+                        <th className="text-left px-2 py-1.5 font-semibold">CD</th>
+                        <th className="text-left px-2 py-1.5 font-semibold">SKU</th>
+                        <th className="text-left px-2 py-1.5 font-semibold">Produto</th>
+                        <th className="text-left px-2 py-1.5 font-semibold">Tendência</th>
+                        <th className="text-center px-2 py-1.5 font-semibold">Início</th>
+                        <th className="text-center px-2 py-1.5 font-semibold">Fim</th>
+                        <th className="text-left px-2 py-1.5 font-semibold">Obs.</th>
+                        <th className="px-2 py-1.5"></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sazList.map((r) => (
+                        <tr key={r.id} className="border-b border-slate-50 hover:bg-slate-50">
+                          <td className="px-2 py-1.5 text-slate-500 whitespace-nowrap">{r.revenda || nomeCD[r.unidade_id] || '—'}</td>
+                          <td className="px-2 py-1.5 font-mono text-slate-600">{r.sku}</td>
+                          <td className="px-2 py-1.5 text-cobeb-text min-w-[160px]">{r.descricao || '—'}</td>
+                          <td className="px-2 py-1.5">
+                            <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full border ${TEND[r.tendencia]?.cls ?? ''}`}>{TEND[r.tendencia]?.label ?? r.tendencia}</span>
+                          </td>
+                          <td className="px-2 py-1.5 text-center text-slate-500">{dtBR(r.data_inicio)}</td>
+                          <td className="px-2 py-1.5 text-center text-slate-500">{dtBR(r.data_fim)}</td>
+                          <td className="px-2 py-1.5 text-slate-500">{r.observacao || '—'}</td>
+                          <td className="px-2 py-1.5 text-right">
+                            <button onClick={() => excluirSaz(r.id)} className="text-slate-400 hover:text-red-600" title="Excluir">
+                              <Trash2 size={13} />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </main>
+    </div>
+  )
+}

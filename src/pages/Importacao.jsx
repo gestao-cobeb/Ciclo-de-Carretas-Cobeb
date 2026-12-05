@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
 import {
   Upload, FileSpreadsheet, Trash2, RefreshCw,
-  AlertCircle, CheckCircle2, X, Database, AlertTriangle, Package, Download, Tag, TrendingUp, ArrowLeftRight,
+  AlertCircle, CheckCircle2, X, Database, AlertTriangle, Package, Download, Tag, TrendingUp, ArrowLeftRight, BarChart3,
 } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import AdminLayout from '../components/AdminLayout'
@@ -9,6 +9,8 @@ import { supabase } from '../lib/supabase'
 import { fetchInChunks } from '../lib/dbChunk'
 import { useAuth } from '../contexts/AuthContext'
 import { lerLinhasComCelulas, textoIdCelula, numeroCelula } from '../lib/planilha'
+import ImportCardMarcacao from '../components/ImportCardMarcacao'
+import { parseAlocacao, parseCurvaAbc, parseVendaPonderada } from '../lib/marcacao/importers'
 
 const FILE_PATTERN      = /^BASE_(\d{2})-(\d{2})-(\d{4})\.xlsx$/i
 const FILE_PATTERN_PROD = /^\d{2}\.\d{2}\.xlsx$/i
@@ -1440,6 +1442,53 @@ export default function Importacao() {
             </div>
           </div>
         )}
+      </div>
+
+      {/* ── Agente de Marcação: Alocação Semanal + Curva ABC ── */}
+      <div className="max-w-lg mx-auto px-4 pb-8 space-y-4">
+        <p className="text-slate-400 text-[11px] font-semibold uppercase tracking-wide px-1">Agente de Marcação</p>
+        <ImportCardMarcacao
+          titulo="Alocação Semanal"
+          descricao="Arquivo Alocação Semanal.xlsx — malha fábrica × CD"
+          Icon={ArrowLeftRight}
+          cor="bg-emerald-600"
+          tabela="marc_alocacao"
+          parseFn={parseAlocacao}
+          exportSpec={{
+            filename: 'Alocação Semanal.xlsx',
+            select: 'sku, revenda, fabrica_origem, embalagem, fornecimento_hl, semana, tipo_puxada',
+            header: ['Código Cia', 'Código Promax', 'Origem', '', 'Semana', '', '', '', 'Fornecimento', '', 'Desc Destino', '', '', '', 'Embalagem', '', '', '', '', '', 'Tipo Puxada'],
+            mapRow: (r) => { const a = Array(21).fill(''); a[1] = r.sku; a[2] = r.fabrica_origem; a[4] = r.semana; a[8] = r.fornecimento_hl; a[10] = r.revenda; a[14] = r.embalagem; a[20] = r.tipo_puxada; return a },
+          }}
+        />
+        <ImportCardMarcacao
+          titulo="Curva ABC"
+          descricao="Arquivo Curva ABC.xlsx — curva e categoria por SKU × CD"
+          Icon={TrendingUp}
+          cor="bg-indigo-600"
+          tabela="marc_curva_abc"
+          parseFn={parseCurvaAbc}
+          exportSpec={{
+            filename: 'Curva ABC.xlsx',
+            select: 'revenda, sku, descricao, curva, categoria',
+            header: ['Unidade', 'Código', 'descricao', 'curva', 'categoria'],
+            mapRow: (r) => [r.revenda, r.sku, r.descricao, r.curva, r.categoria],
+          }}
+        />
+        <ImportCardMarcacao
+          titulo="Venda Ponderada"
+          descricao="Arquivo Venda Ponderada.xls — média 3 meses (comparar c/ o Painel)"
+          Icon={BarChart3}
+          cor="bg-cyan-600"
+          tabela="marc_venda_ponderada"
+          parseFn={parseVendaPonderada}
+          exportSpec={{
+            filename: 'Venda Ponderada.xlsx',
+            select: 'revenda, sku, descricao, venda_3m, venda_2m, venda_1m, venda_ponderada_dia',
+            header: ['Unidade', 'sku', 'descricao', 'Venda dia Ultimo 3 mês', 'Venda dia Ultimo 2 mês', 'Venda dia Ultimo  mês', 'venda_ponderada_dia'],
+            mapRow: (r) => [r.revenda, r.sku, r.descricao, r.venda_3m, r.venda_2m, r.venda_1m, r.venda_ponderada_dia],
+          }}
+        />
       </div>
 
       {/* Modal confirmar exclusão */}

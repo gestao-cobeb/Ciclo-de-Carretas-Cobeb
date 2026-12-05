@@ -6,3 +6,4 @@ dist-ssr
 .env.*.local
 *.local
 scripts/
+supabase/.temp/

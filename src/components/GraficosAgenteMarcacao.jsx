@@ -1,0 +1,228 @@
+import { useState, useEffect, useMemo, useCallback } from 'react'
+import {
+  BarChart, Bar, ComposedChart, Scatter, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell, LabelList, CartesianGrid, Legend,
+} from 'recharts'
+import { PackageSearch, AlertCircle, RefreshCw } from 'lucide-react'
+import { supabase } from '../lib/supabase'
+import { carregarDadosMarcacao } from '../lib/marcacao/loader'
+import { sugerirPuxadaDiaria } from '../lib/marcacao/calculo'
+
+const fmt = (n) => Number(n ?? 0).toLocaleString('pt-BR', { maximumFractionDigits: 1 })
+
+// Cache de módulo: sobrevive a remontagens (ex.: quando o filtro da página recarrega
+// a Dashboard). O gráfico NÃO depende do filtro da página nem busca de novo ao remontar
+// — reusa o cache. Só o botão "Atualizar" refaz a busca.
+let _cacheSug = null
+
+function statusEstoque(s) {
+  const d = s.dias_atual
+  if (d == null || d >= 999) return 'Sem giro'
+  if (d > s.max_dias) return 'Excesso'
+  if (d < s.min_dias) return 'Crítico'
+  if (d < s.obj_dias) return 'Abaixo obj.'
+  return 'Saudável'
+}
+const ORDEM = ['Crítico', 'Abaixo obj.', 'Saudável', 'Excesso', 'Sem giro']
+const CORES = { 'Crítico': '#ef4444', 'Abaixo obj.': '#f59e0b', 'Saudável': '#10b981', 'Excesso': '#3b82f6', 'Sem giro': '#94a3b8' }
+
+// Tooltip da dispersão: mostra descrição + os 3 valores (sem a entrada "NaN" do Scatter).
+function TooltipDisp({ active, payload }) {
+  if (!active || !payload?.length) return null
+  const p = payload[0].payload
+  return (
+    <div className="bg-white border border-cobeb-border rounded-lg shadow-md p-2 text-xs max-w-[220px]">
+      <p className="font-semibold text-cobeb-text mb-1 leading-tight">{p.sku} · {p.descricao}</p>
+      <p className="text-slate-600">Estoque Real: <b className="text-cobeb-navy">{fmt(p.estoque)} pl</b></p>
+      <p className="text-slate-600">Objetivo: <b className="text-amber-600">{fmt(p.objetivo)} pl</b></p>
+      <p className="text-slate-600">Máximo: <b className="text-blue-500">{fmt(p.maximo)} pl</b></p>
+    </div>
+  )
+}
+
+// Tick do eixo X que QUEBRA o nome do produto em várias linhas (não corta).
+function TickProduto({ x, y, payload }) {
+  const palavras = String(payload?.value ?? '').split(' ')
+  const linhas = []
+  let cur = ''
+  for (const w of palavras) {
+    if ((`${cur} ${w}`).trim().length > 15 && cur) { linhas.push(cur); cur = w }
+    else cur = (`${cur} ${w}`).trim()
+  }
+  if (cur) linhas.push(cur)
+  return (
+    <g transform={`translate(${x},${y})`}>
+      {linhas.slice(0, 5).map((ln, i) => (
+        <text key={i} x={0} y={0} dy={11 + i * 10} textAnchor="middle" fontSize={8.5} fill="#475569">{ln}</text>
+      ))}
+    </g>
+  )
+}
+
+/**
+ * Dois gráficos do Agente de Marcação para a Dashboard Puxada, com FILTRO PRÓPRIO
+ * (independente do filtro da página):
+ *  1. Top 10 — Maior Dispersão: Estoque Real vs Máximo (paletes)
+ *  2. Situação do Portfólio — SKUs por status de estoque
+ */
+export default function GraficosAgenteMarcacao() {
+  const [unidades, setUnidades] = useState([])
+  const [cd, setCd] = useState('')              // '' = todos os CDs
+  const [curva, setCurva] = useState('')
+  const [emb, setEmb] = useState('')
+  const [foco, setFoco] = useState('tudo')      // 'tudo' | 'out' | 'over'
+  const [sugestoes, setSugestoes] = useState(_cacheSug ?? [])
+  const [loading, setLoading] = useState(!_cacheSug)
+  const [erro, setErro] = useState(null)
+
+  // Carrega SEMPRE todos os CDs, na data mais recente dos dados (independe do
+  // filtro da página). Os filtros de CD/curva/embalagem/foco são client-side.
+  const carregar = useCallback(async () => {
+    setLoading(true); setErro(null)
+    try {
+      const dados = await carregarDadosMarcacao(supabase, {})
+      const s = sugerirPuxadaDiaria(dados)
+      _cacheSug = s
+      setSugestoes(s)
+    } catch (e) {
+      setErro(e?.message ?? 'Erro ao carregar')
+    } finally {
+      setLoading(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    supabase.from('unidades').select('id, nome').eq('tipo', 'revenda').eq('ativo', true).order('nome')
+      .then(({ data }) => setUnidades(data ?? []))
+  }, [])
+
+  // Busca só se não há cache (primeira vez). Remontagem pelo filtro da página reusa o cache.
+  useEffect(() => { if (!_cacheSug) carregar() }, [carregar])
+
+  const curvas = useMemo(() => [...new Set(sugestoes.map((s) => s.curva).filter((c) => c && c !== '?'))].sort(), [sugestoes])
+  const embalagens = useMemo(() => [...new Set(sugestoes.map((s) => s.embalagem).filter(Boolean))].sort(), [sugestoes])
+
+  const filtradas = useMemo(() => sugestoes.filter((s) =>
+    (!cd || s.unidade_id === cd) && (!curva || s.curva === curva) && (!emb || s.embalagem === emb)),
+    [sugestoes, cd, curva, emb])
+
+  // Consolida por SKU (soma os CDs quando o filtro é "Todos"), evitando duplicar item.
+  const dispersao = useMemo(() => {
+    const porSku = new Map()
+    for (const s of filtradas) {
+      if (s.estoque_pl == null || s.max_pl == null) continue
+      const cur = porSku.get(s.sku) ?? { sku: String(s.sku), descricao: s.descricao, estoque: 0, maximo: 0, objetivo: 0 }
+      cur.estoque += s.estoque_pl
+      cur.maximo += s.max_pl
+      cur.objetivo += s.obj_pl ?? 0
+      porSku.set(s.sku, cur)
+    }
+    return [...porSku.values()]
+      .filter((d) => foco === 'tudo'
+        || (foco === 'out' && d.estoque < d.objetivo)     // abaixo do objetivo
+        || (foco === 'over' && d.estoque > d.maximo))      // acima do máximo
+      .map((d) => ({ ...d, nome: `${d.sku} · ${d.descricao ?? ''}`, disp: Math.abs(d.estoque - d.maximo) }))
+      .sort((a, b) => b.disp - a.disp)
+      .slice(0, 10)
+  }, [filtradas, foco])
+
+  const portfolio = useMemo(() => {
+    const c = {}
+    for (const s of filtradas) { const st = statusEstoque(s); c[st] = (c[st] ?? 0) + 1 }
+    return ORDEM.map((st) => ({ status: st, qtd: c[st] ?? 0 }))
+  }, [filtradas])
+
+  return (
+    <>
+      {/* Filtro próprio */}
+      <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-2 flex flex-wrap items-center gap-2">
+        <span className="text-xs font-semibold text-cobeb-text flex items-center gap-1.5 ml-1">
+          <PackageSearch size={14} className="text-emerald-600" /> Agente de Marcação
+        </span>
+        <select value={cd} onChange={(e) => setCd(e.target.value)}
+          className="border border-cobeb-border rounded-lg px-2 py-1 text-xs bg-white">
+          <option value="">Todos os CDs</option>
+          {unidades.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
+        </select>
+        <select value={curva} onChange={(e) => setCurva(e.target.value)}
+          className="border border-cobeb-border rounded-lg px-2 py-1 text-xs bg-white">
+          <option value="">Todas as curvas</option>
+          {curvas.map((c) => <option key={c} value={c}>Curva {c}</option>)}
+        </select>
+        <select value={emb} onChange={(e) => setEmb(e.target.value)}
+          className="border border-cobeb-border rounded-lg px-2 py-1 text-xs bg-white max-w-[180px]">
+          <option value="">Todas as embalagens</option>
+          {embalagens.map((e) => <option key={e} value={e}>{e}</option>)}
+        </select>
+        <select value={foco} onChange={(e) => setFoco(e.target.value)}
+          className="border border-cobeb-border rounded-lg px-2 py-1 text-xs bg-white">
+          <option value="tudo">Tudo</option>
+          <option value="out">Out (abaixo do objetivo)</option>
+          <option value="over">Over (acima do máximo)</option>
+        </select>
+        <button onClick={() => carregar()} disabled={loading}
+          className="flex items-center gap-1.5 bg-cobeb-navy text-white rounded-lg px-2.5 py-1 text-xs font-semibold hover:bg-cobeb-navy/90 disabled:opacity-50 ml-auto">
+          <RefreshCw size={13} className={loading ? 'animate-spin' : ''} /> Atualizar
+        </button>
+      </div>
+
+      {erro ? (
+        <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-4 flex items-center gap-2 text-sm text-red-700">
+          <AlertCircle size={16} /> {erro}
+        </div>
+      ) : loading ? (
+        <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-10 flex justify-center">
+          <div className="w-7 h-7 border-2 border-cobeb-navy border-t-transparent rounded-full animate-spin" />
+        </div>
+      ) : sugestoes.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-6 text-center text-slate-500 text-sm">
+          Sem dados do Agente de Marcação (sincronize o Painel de Estoque).
+        </div>
+      ) : (
+        <>
+          {/* Gráfico 1 — Top 10 Dispersão */}
+          <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-4">
+            <p className="text-cobeb-text font-semibold text-sm flex items-center gap-2 mb-1">
+              <PackageSearch size={16} className="text-emerald-600" /> Top 10 — Maior Dispersão: Estoque Real vs Máximo (paletes)
+            </p>
+            <p className="text-slate-400 text-xs mb-3">Os 10 SKUs mais distantes do estoque máximo (acima ou abaixo).</p>
+            <ResponsiveContainer width="100%" height={420}>
+              <ComposedChart data={dispersao} margin={{ top: 8, right: 16, left: 8, bottom: 70 }}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                <XAxis dataKey="nome" interval={0} height={74} tickLine={false} axisLine={{ stroke: '#cbd5e1' }} tick={<TickProduto />} />
+                <YAxis tick={{ fontSize: 11 }} axisLine={{ stroke: '#cbd5e1' }} tickLine={{ stroke: '#cbd5e1' }}
+                  label={{ value: 'Paletes', angle: -90, position: 'insideLeft', style: { fontSize: 11, fill: '#64748b' } }} />
+                <Tooltip content={<TooltipDisp />} />
+                <Legend verticalAlign="top" align="right" height={28} wrapperStyle={{ fontSize: 11 }} />
+                <Bar dataKey="estoque" name="Estoque Real" fill="#003DA5" radius={[3, 3, 0, 0]} maxBarSize={34}>
+                  <LabelList dataKey="estoque" position="top" formatter={(v) => fmt(v)} style={{ fontSize: 9, fill: '#1e3a5f', fontWeight: 600 }} />
+                </Bar>
+                <Bar dataKey="maximo" name="Máximo" fill="#93c5fd" radius={[3, 3, 0, 0]} maxBarSize={34}>
+                  <LabelList dataKey="maximo" position="top" formatter={(v) => fmt(v)} style={{ fontSize: 9, fill: '#64748b' }} />
+                </Bar>
+                <Scatter dataKey="objetivo" name="Objetivo" fill="#f59e0b" shape="diamond" />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+
+          {/* Gráfico 2 — Situação do Portfólio */}
+          <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-4">
+            <p className="text-cobeb-text font-semibold text-sm mb-1">Situação do Portfólio — SKUs por status de estoque</p>
+            <p className="text-slate-400 text-xs mb-3">Classificação pela cobertura de hoje vs. política (mín/obj/máx).</p>
+            <ResponsiveContainer width="100%" height={280}>
+              <BarChart data={portfolio} margin={{ top: 16, right: 12, left: 4, bottom: 4 }}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eef2f7" />
+                <XAxis dataKey="status" tick={{ fontSize: 11 }} />
+                <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                <Tooltip formatter={(v) => [`${v} SKUs`, 'Qtd']} />
+                <Bar dataKey="qtd" radius={[4, 4, 0, 0]}>
+                  <LabelList dataKey="qtd" position="top" style={{ fontSize: 11, fill: '#334155', fontWeight: 700 }} />
+                  {portfolio.map((p) => <Cell key={p.status} fill={CORES[p.status]} />)}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </>
+      )}
+    </>
+  )
+}

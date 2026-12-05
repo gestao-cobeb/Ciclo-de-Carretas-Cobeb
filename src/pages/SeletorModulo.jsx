@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
-import { LayoutDashboard, BarChart2, Truck, ClipboardList, Shield, Monitor, LogOut, Wifi, Table2, Users, FileSpreadsheet, Forklift, RotateCcw, Activity, Beer, AlertTriangle } from 'lucide-react'
+import { LayoutDashboard, BarChart2, Truck, ClipboardList, Shield, Monitor, LogOut, Wifi, Table2, Users, FileSpreadsheet, Forklift, RotateCcw, Activity, Beer, AlertTriangle, PackageSearch, ShoppingCart } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 import { supabase } from '../lib/supabase'
 
@@ -159,6 +159,28 @@ export const MODULOS = [
     borda: 'border-red-600/30',
     texto: 'text-red-700',
     fundo: 'bg-red-600/5 hover:bg-red-600/10',
+  },
+  {
+    key:   'agente_marcacao',
+    rota:  '/agente-marcacao',
+    label: 'Agente de Marcação',
+    desc:  'Sugestão de puxada, validação e sazonalidade',
+    Icon:  PackageSearch,
+    cor:   'bg-emerald-600',
+    borda: 'border-emerald-600/30',
+    texto: 'text-emerald-700',
+    fundo: 'bg-emerald-600/5 hover:bg-emerald-600/10',
+  },
+  {
+    key:   'solicitacao_comercial',
+    rota:  '/solicitacao-comercial',
+    label: 'Solicitação Comercial',
+    desc:  'Lançar reservas comerciais por código e quantidade',
+    Icon:  ShoppingCart,
+    cor:   'bg-rose-600',
+    borda: 'border-rose-600/30',
+    texto: 'text-rose-700',
+    fundo: 'bg-rose-600/5 hover:bg-rose-600/10',
   },
 ]
 
