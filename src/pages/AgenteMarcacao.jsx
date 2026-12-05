@@ -108,6 +108,15 @@ function corStatus(status) {
   return 'bg-emerald-100 text-emerald-700 border-emerald-200'
 }
 
+// Agrupa o status detalhado de uma linha num dos quatro cards (RUPTURA/ABAIXO/
+// EXCESSO/OK). Mesma regra usada nos KPIs e no filtro por card.
+function statusBucket(status) {
+  if (status?.includes('RUPTURA')) return 'RUPTURA'
+  if (status === 'EXCESSO') return 'EXCESSO'
+  if (status?.includes('ABAIXO')) return 'ABAIXO'
+  return 'OK'
+}
+
 export default function AgenteMarcacao() {
   const { profile, signOut, modoVisao, setModoVisao } = useAuth()
   const navigate = useNavigate()
@@ -122,6 +131,8 @@ export default function AgenteMarcacao() {
   const [mostrarTodos, setMostrarTodos] = useState(false)
   const [porFabrica, setPorFabrica] = useState(false)
   const [capacidade, setCapacidade] = useState(28)
+  const [urgFiltro, setUrgFiltro] = useState(null)       // card de urgência selecionado (Sugestão)
+  const [statusFiltro, setStatusFiltro] = useState(null) // card de status selecionado (Validar)
   // Validar Marcação
   const [dataVal, setDataVal] = useState(hojeISO())
   const [valLoading, setValLoading] = useState(false)
@@ -187,13 +198,15 @@ export default function AgenteMarcacao() {
     const c = { OK: 0, EXCESSO: 0, ABAIXO: 0, RUPTURA: 0, paletes: 0 }
     for (const r of resultados) {
       c.paletes += r.qtd_paletes_marcado || 0
-      if (r.status.includes('RUPTURA')) c.RUPTURA++
-      else if (r.status === 'EXCESSO') c.EXCESSO++
-      else if (r.status.includes('ABAIXO')) c.ABAIXO++
-      else c.OK++
+      c[statusBucket(r.status)]++
     }
     return c
   }, [resultados])
+
+  const resultadosVis = useMemo(
+    () => (statusFiltro ? resultados.filter((r) => statusBucket(r.status) === statusFiltro) : resultados),
+    [resultados, statusFiltro],
+  )
 
   // ── Sazonalidade ────────────────────────────────────────────────────────
   const carregarSaz = useCallback(async () => {
@@ -243,10 +256,11 @@ export default function AgenteMarcacao() {
     await carregarSaz()
   }
 
-  const visiveis = useMemo(
-    () => (mostrarTodos ? sugestoes : sugestoes.filter((s) => ACIONAVEIS.has(s.urgencia))),
-    [sugestoes, mostrarTodos],
-  )
+  const visiveis = useMemo(() => {
+    let base = mostrarTodos ? sugestoes : sugestoes.filter((s) => ACIONAVEIS.has(s.urgencia))
+    if (urgFiltro) base = base.filter((s) => s.urgencia === urgFiltro)
+    return base
+  }, [sugestoes, mostrarTodos, urgFiltro])
 
   const kpis = useMemo(() => {
     const c = {}
@@ -382,14 +396,19 @@ export default function AgenteMarcacao() {
               </div>
             )}
 
-            {/* KPIs */}
+            {/* KPIs — clicar num card filtra a tabela por aquela urgência (clicar de novo limpa) */}
             <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
-              {['CRÍTICO', 'ALTO', 'MÉDIO', 'SAZ.ALTA'].map((u) => (
-                <div key={u} className={`rounded-xl border px-3 py-1.5 ${URG[u].cls}`}>
-                  <p className="text-[10px] font-semibold uppercase tracking-wide">{u}</p>
-                  <p className="text-lg font-black leading-tight">{kpis.c[u] ?? 0}</p>
-                </div>
-              ))}
+              {['CRÍTICO', 'ALTO', 'MÉDIO', 'SAZ.ALTA'].map((u) => {
+                const ativo = urgFiltro === u
+                return (
+                  <button key={u} type="button"
+                    onClick={() => setUrgFiltro((prev) => (prev === u ? null : u))}
+                    className={`text-left rounded-xl border px-3 py-1.5 transition-all ${URG[u].cls} ${ativo ? 'ring-2 ring-cobeb-navy ring-offset-1' : 'hover:brightness-95'}`}>
+                    <p className="text-[10px] font-semibold uppercase tracking-wide">{u}</p>
+                    <p className="text-lg font-black leading-tight">{kpis.c[u] ?? 0}</p>
+                  </button>
+                )
+              })}
               <div className="rounded-xl border border-cobeb-navy/20 bg-cobeb-navy/5 px-3 py-1.5">
                 <p className="text-[10px] font-semibold uppercase tracking-wide text-cobeb-navy flex items-center gap-1"><Target size={11} /> Paletes</p>
                 <p className="text-lg font-black leading-tight text-cobeb-navy">{fmt(kpis.paletesTotal)}</p>
@@ -555,14 +574,19 @@ export default function AgenteMarcacao() {
               </div>
             )}
 
-            {/* KPIs de status */}
+            {/* KPIs de status — clicar num card filtra a tabela por aquele status (clicar de novo limpa) */}
             <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
-              {[['RUPTURA', 'bg-red-100 text-red-700 border-red-200'], ['ABAIXO', 'bg-amber-100 text-amber-700 border-amber-200'], ['EXCESSO', 'bg-blue-100 text-blue-700 border-blue-200'], ['OK', 'bg-emerald-100 text-emerald-700 border-emerald-200']].map(([key, cls]) => (
-                <div key={key} className={`rounded-xl border px-3 py-1.5 ${cls}`}>
-                  <p className="text-[10px] font-semibold uppercase tracking-wide">{key}</p>
-                  <p className="text-lg font-black leading-tight">{valKpis[key] ?? 0}</p>
-                </div>
-              ))}
+              {[['RUPTURA', 'bg-red-100 text-red-700 border-red-200'], ['ABAIXO', 'bg-amber-100 text-amber-700 border-amber-200'], ['EXCESSO', 'bg-blue-100 text-blue-700 border-blue-200'], ['OK', 'bg-emerald-100 text-emerald-700 border-emerald-200']].map(([key, cls]) => {
+                const ativo = statusFiltro === key
+                return (
+                  <button key={key} type="button"
+                    onClick={() => setStatusFiltro((prev) => (prev === key ? null : key))}
+                    className={`text-left rounded-xl border px-3 py-1.5 transition-all ${cls} ${ativo ? 'ring-2 ring-cobeb-navy ring-offset-1' : 'hover:brightness-95'}`}>
+                    <p className="text-[10px] font-semibold uppercase tracking-wide">{key}</p>
+                    <p className="text-lg font-black leading-tight">{valKpis[key] ?? 0}</p>
+                  </button>
+                )
+              })}
               <div className="rounded-xl border border-cobeb-navy/20 bg-cobeb-navy/5 px-3 py-1.5">
                 <p className="text-[10px] font-semibold uppercase tracking-wide text-cobeb-navy">Pal. Marcados</p>
                 <p className="text-lg font-black leading-tight text-cobeb-navy">{fmt(valKpis.paletes)}</p>
@@ -598,7 +622,7 @@ export default function AgenteMarcacao() {
                       </tr>
                     </thead>
                     <tbody>
-                      {resultados.map((r) => (
+                      {resultadosVis.map((r) => (
                         <tr key={`${r.unidade_id}|${r.sku}`} className="border-b border-slate-50 hover:bg-slate-50">
                           <td className="px-2 py-1.5">
                             <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full border ${corStatus(r.status)}`}>{r.status}</span>
