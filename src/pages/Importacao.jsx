@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import {
   Upload, FileSpreadsheet, Trash2, RefreshCw,
   AlertCircle, CheckCircle2, X, Database, AlertTriangle, Package, Download, Tag, TrendingUp, ArrowLeftRight, BarChart3,
@@ -73,7 +73,8 @@ export default function Importacao() {
   const [bases,        setBases]        = useState([])
   const [unidades,     setUnidades]     = useState([])
   const [loading,      setLoading]      = useState(true)
-  const [busca,        setBusca]        = useState('')
+  const [todasBases,   setTodasBases]   = useState([])  // todas as bases importadas (p/ baixar qualquer uma)
+  const [baseDownSel,  setBaseDownSel]  = useState('')  // arquivo_origem selecionado p/ download
   const [pendingFile,  setPendingFile]  = useState(null)
   const [fileError,    setFileError]    = useState('')
   const [importing,    setImporting]    = useState(false)
@@ -164,6 +165,7 @@ export default function Importacao() {
       .filter(b => b.arquivo_origem !== 'SUBSTITUICAO_ADMIN')
       .sort((a, b) => baseDate(b) - baseDate(a))
     setBases(todasBases.slice(0, 1))
+    setTodasBases(todasBases)
     setUnidades(unis ?? [])
 
     // Agrupa catálogos de produtos por arquivo_origem
@@ -864,11 +866,6 @@ export default function Importacao() {
     } finally { setBaixandoDeParaZero(false) }
   }
 
-  const basesFiltradas = useMemo(() => {
-    if (!busca.trim()) return bases
-    return bases.filter(b => b.arquivo_origem.toLowerCase().includes(busca.toLowerCase()))
-  }, [bases, busca])
-
   return (
     <AdminLayout title="Importação de Bases">
       <div className="max-w-lg mx-auto px-4 pt-5 pb-8 space-y-5">
@@ -965,39 +962,56 @@ export default function Importacao() {
         {/* ── Lista de bases ── */}
         <div>
           <div className="flex items-center justify-between mb-3">
-            <p className="text-cobeb-text text-sm font-semibold">{bases.length} base(s) importada(s)</p>
+            <p className="text-cobeb-text text-sm font-semibold">{todasBases.length} base(s) importada(s)</p>
             <button onClick={carregar} className="text-slate-500 hover:text-cobeb-yellow transition-colors">
               <RefreshCw size={15} />
             </button>
           </div>
 
-          <div className="relative mb-3">
-            <input
-              type="text"
-              value={busca}
-              onChange={e => setBusca(e.target.value)}
-              placeholder="Filtrar bases..."
-              className="w-full bg-white border border-cobeb-border rounded-xl px-4 py-2.5 text-cobeb-text text-sm placeholder-slate-400 focus:outline-none focus:border-cobeb-blue transition-colors"
-            />
-            {busca && (
-              <button onClick={() => setBusca('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-400">
-                <X size={14} />
+          {/* Baixar qualquer base importada (não só a vigente) */}
+          {todasBases.length > 0 && (
+            <div className="flex items-center gap-2 mb-3">
+              <select
+                value={baseDownSel}
+                onChange={e => setBaseDownSel(e.target.value)}
+                className="flex-1 min-w-0 bg-white border border-cobeb-border rounded-xl px-4 py-2.5 text-cobeb-text text-sm focus:outline-none focus:border-cobeb-blue transition-colors"
+              >
+                <option value="">Baixar base importada…</option>
+                {todasBases.map(b => (
+                  <option key={b.arquivo_origem} value={b.arquivo_origem}>
+                    {b.arquivo_origem} · {b.total} reg.
+                  </option>
+                ))}
+              </select>
+              <button
+                onClick={() => {
+                  const base = todasBases.find(b => b.arquivo_origem === baseDownSel)
+                  if (base) baixarBaseAmbev(base)
+                }}
+                disabled={!baseDownSel || baixandoBase === baseDownSel}
+                title="Baixar base selecionada"
+                className="shrink-0 bg-cobeb-navy hover:bg-cobeb-blue disabled:opacity-50 text-white text-sm font-semibold rounded-xl px-4 py-2.5 transition-colors flex items-center gap-2"
+              >
+                {baixandoBase === baseDownSel
+                  ? <div className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" />
+                  : <Download size={15} />}
+                Baixar
               </button>
-            )}
-          </div>
+            </div>
+          )}
 
           {loading ? (
             <div className="flex justify-center py-12">
               <div className="w-6 h-6 border-2 border-orange-500 border-t-transparent rounded-full animate-spin" />
             </div>
-          ) : basesFiltradas.length === 0 ? (
+          ) : bases.length === 0 ? (
             <div className="text-center py-12">
               <Database size={28} className="text-cobeb-border mx-auto mb-3" />
-              <p className="text-slate-500 text-sm">{busca ? 'Nenhuma base encontrada' : 'Nenhuma base importada ainda'}</p>
+              <p className="text-slate-500 text-sm">Nenhuma base importada ainda</p>
             </div>
           ) : (
             <div className="space-y-2">
-              {basesFiltradas.map(b => (
+              {bases.map(b => (
                 <div key={b.arquivo_origem} className="bg-white rounded-2xl border border-cobeb-border px-4 py-3">
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 flex-1">
