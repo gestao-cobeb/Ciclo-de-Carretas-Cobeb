@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo, useCallback, Fragment } from 'react'
 import {
-  PackageSearch, LogOut, LayoutGrid, RefreshCw, AlertCircle, Target, CheckCircle2, CalendarRange, Plus, Trash2, Truck,
+  PackageSearch, LogOut, LayoutGrid, RefreshCw, AlertCircle, Target, CheckCircle2, CalendarRange, Plus, Trash2, Truck, Download,
 } from 'lucide-react'
+import * as XLSX from 'xlsx'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { supabase } from '../lib/supabase'
@@ -78,6 +79,20 @@ const TEND = {
   queda: { label: 'Queda (alvo = objetivo)', cls: 'bg-amber-100 text-amber-700 border-amber-200' },
 }
 const dtBR = (d) => (d ? String(d).slice(0, 10).split('-').reverse().join('/') : '—')
+
+// Gera e baixa uma planilha (.xls; fallback .xlsx) a partir de array-de-arrays.
+function baixarPlanilha(nomeBase, aoa, sheetName) {
+  const ws = XLSX.utils.aoa_to_sheet(aoa)
+  const wb = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(wb, ws, String(sheetName).slice(0, 31))
+  let buf, ext
+  try { buf = XLSX.write(wb, { type: 'array', bookType: 'biff8' }); ext = 'xls' }
+  catch { buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }); ext = 'xlsx' }
+  const url = URL.createObjectURL(new Blob([buf], { type: 'application/octet-stream' }))
+  const a = document.createElement('a')
+  a.href = url; a.download = `${nomeBase}.${ext}`; a.click()
+  URL.revokeObjectURL(url)
+}
 
 const hojeISO = () => {
   const d = new Date()
@@ -242,6 +257,33 @@ export default function AgenteMarcacao() {
 
   const carros = useMemo(() => montarCarros(sugestoes, Number(capacidade) || 28), [sugestoes, capacidade])
 
+  function exportarSugestao() {
+    const header = ['Urgência', 'CD', 'Fábrica', 'SKU', 'Produto', 'Embalagem', 'Curva',
+      'Estoque (cx)', 'D0 hoje (cx)', 'D1 amanhã (cx)', 'Saldo Efetivo (cx)',
+      'Dias Real', 'Dias c/ D0/D1', 'Venda/dia (cx)', 'Venda Pond. (cx)', 'Tendência %',
+      'Cesta Foco', 'Min Dias', 'Obj Dias', 'Máx Dias', 'Paletes Sugeridos']
+    const rows = visiveis.map((s) => [
+      s.urgencia, nomeCD[s.unidade_id] ?? '', s.fabrica ?? '', s.sku, s.descricao, s.embalagem, s.curva,
+      s.estoque_cx, s.d0_caixas, s.d1_caixas, s.saldo_efetivo_cx,
+      s.dias_atual >= 999 ? '' : s.dias_atual, s.dias_com_d01 >= 999 ? '' : s.dias_com_d01,
+      s.venda_dia_cx, s.venda_pond_cx, s.venda_delta_pct,
+      s.cesta_foco ? 'Sim' : '', s.min_dias, s.obj_dias, s.max_dias, s.paletes_sugeridos,
+    ])
+    baixarPlanilha(`sugestao_puxada_${dataRef ?? ''}`, [header, ...rows], 'Sugestão de Puxada')
+  }
+
+  function exportarCarros() {
+    const header = ['Carro', 'Fábrica', 'CD', 'Ocupação %', 'Total Carro (pl)', 'Urgência', 'SKU', 'Produto', 'Paletes no Carro']
+    const rows = []
+    for (const c of carros) {
+      for (const s of c.itens) {
+        rows.push([c.id, c.fabrica || '', nomeCD[c.unidade_id] || '', Math.round(c.ocupacao * 100),
+          c.total, s.urgencia, s.sku, s.descricao, s.pal_no_carro])
+      }
+    }
+    baixarPlanilha(`sugestao_carros_${dataRef ?? ''}`, [header, ...rows], 'Carros')
+  }
+
   // Agrupamento por fábrica (ordenado por total de paletes)
   const grupos = useMemo(() => {
     if (!porFabrica) return null
@@ -308,6 +350,11 @@ export default function AgenteMarcacao() {
                 className="flex items-center gap-1.5 bg-cobeb-navy text-white rounded-lg px-2.5 py-1 text-xs font-semibold hover:bg-cobeb-navy/90 disabled:opacity-50">
                 <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
                 Atualizar
+              </button>
+
+              <button onClick={exportarSugestao} disabled={visiveis.length === 0}
+                className="flex items-center gap-1.5 border border-cobeb-border text-cobeb-navy rounded-lg px-2.5 py-1 text-xs font-semibold hover:bg-[#EBF5FF] disabled:opacity-50">
+                <Download size={13} /> Exportar .xls
               </button>
 
               <label className="flex items-center gap-1.5 text-xs text-slate-600 ml-auto">
@@ -431,6 +478,10 @@ export default function AgenteMarcacao() {
               <span className="text-xs text-slate-500 ml-auto flex items-center gap-1">
                 <Truck size={13} /> {carros.length} carros · {fmt(carros.reduce((a, c) => a + c.total, 0))} paletes
               </span>
+              <button onClick={exportarCarros} disabled={carros.length === 0}
+                className="flex items-center gap-1.5 border border-cobeb-border text-cobeb-navy rounded-lg px-2.5 py-1 text-xs font-semibold hover:bg-[#EBF5FF] disabled:opacity-50">
+                <Download size={13} /> Exportar .xls
+              </button>
             </div>
 
             {loading ? (
