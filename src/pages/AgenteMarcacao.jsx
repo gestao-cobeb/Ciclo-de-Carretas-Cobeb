@@ -38,6 +38,11 @@ function Linha({ s, nomeCD }) {
         {s.descricao}
         {s.cesta_foco && <span className="ml-1 text-[9px] font-bold text-orange-600 align-middle">★ CESTA</span>}
       </td>
+      <td className="px-2 py-1.5 text-center whitespace-nowrap">
+        {s.tem_demanda
+          ? <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200" title={`Demanda do mês: ${fmt(s.demanda_mes)}`}>Demanda OK</span>
+          : <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-500 border border-slate-200">Sem demanda</span>}
+      </td>
       <td className="px-2 py-1.5 text-slate-500 whitespace-nowrap">{s.embalagem}</td>
       <td className="px-2 py-1.5 text-center text-slate-500">{s.curva}</td>
       <td className="px-2 py-1.5 text-right tabular-nums text-slate-600">{nc(s.estoque_cx)}</td>
@@ -130,6 +135,7 @@ export default function AgenteMarcacao() {
   const [dataRef, setDataRef] = useState(null)
   const [mostrarTodos, setMostrarTodos] = useState(false)
   const [porFabrica, setPorFabrica] = useState(false)
+  const [soComDemanda, setSoComDemanda] = useState(false)  // filtra SKUs com demanda aprovada
   const [syncing, setSyncing] = useState(false)         // buscando estoque atual no Painel
   const [syncMsg, setSyncMsg] = useState(null)          // { ok, texto }
   const [capacidade, setCapacidade] = useState(28)
@@ -280,8 +286,9 @@ export default function AgenteMarcacao() {
   const visiveis = useMemo(() => {
     let base = mostrarTodos ? sugestoes : sugestoes.filter((s) => ACIONAVEIS.has(s.urgencia))
     if (urgFiltro) base = base.filter((s) => s.urgencia === urgFiltro)
+    if (soComDemanda) base = base.filter((s) => s.tem_demanda)
     return base
-  }, [sugestoes, mostrarTodos, urgFiltro])
+  }, [sugestoes, mostrarTodos, urgFiltro, soComDemanda])
 
   const kpis = useMemo(() => {
     const c = {}
@@ -293,12 +300,13 @@ export default function AgenteMarcacao() {
   const carros = useMemo(() => montarCarros(sugestoes, Number(capacidade) || 28), [sugestoes, capacidade])
 
   function exportarSugestao() {
-    const header = ['Urgência', 'CD', 'Fábrica', 'SKU', 'Produto', 'Embalagem', 'Curva',
+    const header = ['Urgência', 'CD', 'Fábrica', 'SKU', 'Produto', 'Demanda', 'Demanda mês', 'Embalagem', 'Curva',
       'Estoque (cx)', 'D0 hoje (cx)', 'D1 amanhã (cx)', 'Saldo Efetivo (cx)',
       'Dias Real', 'Dias c/ D0/D1', 'Venda/dia (cx)', 'Venda Pond. (cx)', 'Tendência %',
       'Cesta Foco', 'Min Dias', 'Obj Dias', 'Máx Dias', 'Paletes Sugeridos']
     const rows = visiveis.map((s) => [
-      s.urgencia, nomeCD[s.unidade_id] ?? '', s.fabrica ?? '', s.sku, s.descricao, s.embalagem, s.curva,
+      s.urgencia, nomeCD[s.unidade_id] ?? '', s.fabrica ?? '', s.sku, s.descricao,
+      s.tem_demanda ? 'Demanda OK' : 'Sem demanda', s.demanda_mes ?? 0, s.embalagem, s.curva,
       s.estoque_cx, s.d0_caixas, s.d1_caixas, s.saldo_efetivo_cx,
       s.dias_atual >= 999 ? '' : s.dias_atual, s.dias_com_d01 >= 999 ? '' : s.dias_com_d01,
       s.venda_dia_cx, s.venda_pond_cx, s.venda_delta_pct,
@@ -401,6 +409,11 @@ export default function AgenteMarcacao() {
               </button>
 
               <label className="flex items-center gap-1.5 text-xs text-slate-600 ml-auto">
+                <input type="checkbox" checked={soComDemanda} onChange={(e) => setSoComDemanda(e.target.checked)} />
+                Só com demanda
+              </label>
+
+              <label className="flex items-center gap-1.5 text-xs text-slate-600">
                 <input type="checkbox" checked={porFabrica} onChange={(e) => setPorFabrica(e.target.checked)} />
                 Agrupar por fábrica
               </label>
@@ -480,6 +493,7 @@ export default function AgenteMarcacao() {
                         <th className="text-left px-2 py-1.5 font-semibold">Fábrica</th>
                         <th className="text-left px-2 py-1.5 font-semibold">SKU</th>
                         <th className="text-left px-2 py-1.5 font-semibold">Produto</th>
+                        <th className="text-center px-2 py-1.5 font-semibold">Demanda</th>
                         <th className="text-left px-2 py-1.5 font-semibold">Emb.</th>
                         <th className="text-center px-2 py-1.5 font-semibold">Curva</th>
                         <th className="text-right px-2 py-1.5 font-semibold">Estoque (cx)</th>
@@ -500,7 +514,7 @@ export default function AgenteMarcacao() {
                         ? grupos.map((g) => (
                             <Fragment key={g.fab}>
                               <tr className="bg-cobeb-navy/5 border-y border-cobeb-navy/10">
-                                <td colSpan={18} className="px-2 py-1.5 font-bold text-cobeb-navy">
+                                <td colSpan={19} className="px-2 py-1.5 font-bold text-cobeb-navy">
                                   ▶ {g.fab}
                                   <span className="ml-2 font-normal text-slate-500">· {g.rows.length} SKU · {fmt(g.totalPal)} paletes</span>
                                 </td>

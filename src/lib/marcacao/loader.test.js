@@ -89,6 +89,7 @@ const TABELAS = {
     { codigo: '1', descricao: 'PROD UM', embalagem: 'CX', empresa: 'A', linha_marca: 'L', caixas_pallet: 100, nr_fator_conversao: 0.07 },
   ],
   marc_sol_comercial: [],
+  vw_marc_demanda_mes: [{ unidade_id: 'U1', sku: '1', demanda: 120 }],
   vw_marc_d0d1: [],
   marc_sazonalidade: [],
   marc_curva_abc: [],
@@ -117,4 +118,6 @@ test('carregar: dados carregados alimentam o motor corretamente', async () => {
   assert.equal(sug[0].paletes_sugeridos, 9)
   assert.equal(sug[0].cesta_foco, true)      // sku 1 está no stockout
   assert.equal(sug[0].urgencia, 'ALTO')
+  assert.equal(sug[0].tem_demanda, true)     // vw_marc_demanda_mes traz 120
+  assert.equal(sug[0].demanda_mes, 120)
 })

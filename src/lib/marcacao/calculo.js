@@ -173,6 +173,7 @@ export function sugerirPuxadaDiaria(dados, opts = {}) {
   const curvaUS = indexUS(dados.curva)
   const vpUS = indexUS(dados.vendaPonderada)
   const alocUS = indexUS(dados.alocacao)
+  const demUS = indexUS(dados.demandaMes)
   const saz = sazonalidadeAtiva(dados.sazonalidade, hoje)
   const stockoutSku = indexSku(dados.stockout)
 
@@ -214,6 +215,10 @@ export function sugerirPuxadaDiaria(dados, opts = {}) {
     const cestaFoco = stockoutSku.has(String(sku))
     const fabrica = alocUS.get(k(unidade, sku))?.fabrica_origem ?? ''
 
+    // Demanda aprovada do mês (vw_marc_demanda_mes): >0 = SKU tem demanda neste CD.
+    const demandaMes = num(demUS.get(k(unidade, sku))?.demanda)
+    const temDemanda = demandaMes > 0
+
     const estoqueBrutoHl = num(est.estoque_hl)
 
     // Sem giro mesmo após estimativa → entra SEM HISTÓRICO (pal=0)
@@ -231,6 +236,7 @@ export function sugerirPuxadaDiaria(dados, opts = {}) {
         estoque_hl: estoqueBrutoHl, estoque_cx: estCxSH,
         d0_caixas: 0, d1_caixas: 0, d01_caixas: 0, saldo_efetivo_cx: estCxSH,
         hl_por_palete: hpp, produto_novo: false, estimativa_info: null, marcacao_d01_paletes: 0,
+        tem_demanda: temDemanda, demanda_mes: demandaMes,
       })
       continue
     }
@@ -250,7 +256,10 @@ export function sugerirPuxadaDiaria(dados, opts = {}) {
     //     estoque FÍSICO (bruto) → puxa ACIMA do max_dias para cobrir o acordo.
     //     Somar solHl nos dois lados (obj e teto) é o que fura a trava do máximo
     //     sem liberar excesso para quem NÃO tem reserva.
-    const solHl = solComerciaisHl(solUS, unidade, sku, hpp)
+    // GATE: a reserva só vale se o SKU tem demanda aprovada do mês neste CD. Sem
+    // demanda, a solicitação é inerte (não desconta, não puxa) — fica só o aviso
+    // "Sem demanda" para o solicitante (regra de negócio, ver script 136).
+    const solHl = temDemanda ? solComerciaisHl(solUS, unidade, sku, hpp) : 0
     const estoqueRealHl = Math.max(0, estoqueBrutoHl - solHl)
     const diasAtual = diasEstoque(estoqueRealHl, vendaDia)
 
@@ -321,6 +330,7 @@ export function sugerirPuxadaDiaria(dados, opts = {}) {
       estoque_hl: estoqueRealHl, estoque_cx: estoqueCx,
       estoque_pl: hpp > 0 ? r1(estoqueRealHl / hpp) : null,
       sol_comercial_pl: hpp > 0 ? r1(solHl / hpp) : 0,   // venda acordada restante (paletes)
+      tem_demanda: temDemanda, demanda_mes: demandaMes,  // demanda aprovada do mês neste CD
       max_pl: hpp > 0 && vendaDia > 0 ? r1((maxDias * vendaDia) / hpp) : null,
       obj_pl: hpp > 0 && vendaDia > 0 ? r1((objDias * vendaDia) / hpp) : null,
       d0_caixas: r1(d01.d0_caixas), d1_caixas: r1(d01.d1_caixas),
@@ -483,6 +493,8 @@ const _URGORD = { 'CRÍTICO': 0, 'ALTO': 1, 'MÉDIO': 2, 'SAZ.ALTA': 3, 'OK': 4,
  * Empacota os paletes sugeridos em "carros" (caminhões) por fábrica × CD.
  * First-fit: mantém o SKU inteiro quando cabe; só divide um SKU entre carros se
  * ele sozinho passa da capacidade. Ordena por urgência e depois por paletes.
+ * SKU com `tem_demanda === false` (sem demanda aprovada do mês) é EXCLUÍDO do
+ * agrupamento; linhas sem o campo (undefined) entram normalmente.
  *
  * @param {Array}  sugestoes saída de sugerirPuxadaDiaria
  * @param {number} capacidade paletes por carro (padrão 28)
@@ -492,6 +504,7 @@ export function montarCarros(sugestoes, capacidade = 28) {
   const grupos = new Map()
   for (const s of sugestoes ?? []) {
     if (!(s.paletes_sugeridos > 0)) continue
+    if (s.tem_demanda === false) continue   // SKU sem demanda aprovada não entra no carro
     const key = `${s.fabrica || ''}|||${s.unidade_id}`
     if (!grupos.has(key)) grupos.set(key, [])
     grupos.get(key).push(s)

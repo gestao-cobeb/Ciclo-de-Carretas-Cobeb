@@ -175,14 +175,27 @@ test('D0/D1 cobre o gap → zera a sugestão', () => {
   assert.equal(r[0].urgencia, 'OK')
 })
 
-test('solicitação comercial pendente desconta do estoque', () => {
+test('solicitação comercial pendente desconta do estoque (com demanda)', () => {
   const r = sugerirPuxadaDiaria(dados({
     estoque: [estoque(100)], politica: [pol()],
     solComercial: [{ unidade_id: 'U1', sku: 1, quantidade_paletes: 10, status: 'PENDENTE' }],
+    demandaMes: [{ unidade_id: 'U1', sku: 1, demanda: 50 }],
   }), { hoje: HOJE })
   // 100 - 10*7(70) = 30 → diasAtual 3
   assert.equal(r[0].estoque_hl, 30)
   assert.equal(r[0].dias_atual, 3)
+})
+
+test('solicitação comercial SEM demanda do mês → inerte (não desconta, não puxa)', () => {
+  const r = sugerirPuxadaDiaria(dados({
+    estoque: [estoque(100)], politica: [pol()],
+    solComercial: [{ unidade_id: 'U1', sku: 1, quantidade_paletes: 1000, status: 'PENDENTE' }],
+    // sem demandaMes → tem_demanda=false → reserva ignorada
+  }), { hoje: HOJE })
+  assert.equal(r[0].tem_demanda, false)
+  assert.equal(r[0].estoque_hl, 100)           // não descontou
+  assert.equal(r[0].sol_comercial_pl, 0)       // reserva não entrou
+  assert.equal(r[0].paletes_sugeridos, 0)      // bem estocado, sem puxada
 })
 
 test('solicitação não-pendente NÃO desconta', () => {
@@ -199,6 +212,7 @@ test('venda acordada: reserva grande PUXA ACIMA do máximo (fura o teto)', () =>
   const r = sugerirPuxadaDiaria(dados({
     estoque: [estoque(140)], politica: [pol()], // hpp=7, venda=10, obj=7, max=14
     solComercial: [{ unidade_id: 'U1', sku: 1, quantidade_paletes: 100, status: 'PENDENTE' }],
+    demandaMes: [{ unidade_id: 'U1', sku: 1, demanda: 50 }],
   }), { hoje: HOJE })
   // estRecebFisico = 140-20 = 120; hlParaObj = 70+700-120 = 650 → ceil(650/7)=93
   //                  maxSafe  = 140+700-120 = 720 → floor(720/7)=102 → min=93
@@ -213,9 +227,40 @@ test('venda acordada: estoque já cobre reserva + objetivo → não puxa (só o 
   const r = sugerirPuxadaDiaria(dados({
     estoque: [estoque(200)], politica: [pol()],
     solComercial: [{ unidade_id: 'U1', sku: 1, quantidade_paletes: 2, status: 'PENDENTE' }],
+    demandaMes: [{ unidade_id: 'U1', sku: 1, demanda: 50 }],
   }), { hoje: HOJE })
   // estRecebFisico = 200-20 = 180; hlParaObj = 70+14-180 < 0 → 0
   assert.equal(r[0].paletes_sugeridos, 0)
+})
+
+test('demanda do mês: marca tem_demanda quando > 0', () => {
+  const r = sugerirPuxadaDiaria(dados({
+    estoque: [estoque(30)], politica: [pol()],
+    demandaMes: [{ unidade_id: 'U1', sku: 1, demanda: 120 }],
+  }), { hoje: HOJE })
+  assert.equal(r[0].tem_demanda, true)
+  assert.equal(r[0].demanda_mes, 120)
+})
+
+test('demanda do mês: sem linha ou demanda 0 → sem demanda', () => {
+  const semLinha = sugerirPuxadaDiaria(dados({ estoque: [estoque(30)], politica: [pol()] }), { hoje: HOJE })
+  assert.equal(semLinha[0].tem_demanda, false)
+  const zero = sugerirPuxadaDiaria(dados({
+    estoque: [estoque(30)], politica: [pol()],
+    demandaMes: [{ unidade_id: 'U1', sku: 1, demanda: 0 }],
+  }), { hoje: HOJE })
+  assert.equal(zero[0].tem_demanda, false)
+})
+
+test('montarCarros: exclui SKU sem demanda (tem_demanda=false)', () => {
+  const carros = montarCarros([
+    { unidade_id: 'U1', sku: 1, fabrica: 'F', urgencia: 'ALTO', paletes_sugeridos: 10, tem_demanda: true },
+    { unidade_id: 'U1', sku: 2, fabrica: 'F', urgencia: 'ALTO', paletes_sugeridos: 10, tem_demanda: false },
+  ], 28)
+  assert.equal(carros.length, 1)
+  assert.equal(carros[0].total, 10)
+  assert.equal(carros[0].itens.length, 1)
+  assert.equal(carros[0].itens[0].sku, 1)
 })
 
 test('fábrica: anexa a fábrica da alocação à sugestão', () => {

@@ -18,6 +18,7 @@ export default function SolicitacaoComercial() {
   const [unidades, setUnidades] = useState([])
   const [lista, setLista] = useState([])
   const [saldo, setSaldo] = useState({})   // (unidade|sku) → { puxado, restante, reservado }
+  const [demanda, setDemanda] = useState({}) // (unidade|sku) → demanda do mês (>0 = tem)
   const [form, setForm] = useState(VAZIO)
   const [loading, setLoading] = useState(false)
   const [erro, setErro] = useState(null)
@@ -30,12 +31,13 @@ export default function SolicitacaoComercial() {
     // Baixa automática: PENDENTE cujo puxado já alcançou o reservado vira ATENDIDA
     // no banco (script 135). Best-effort — não trava a tela se a função faltar.
     try { await supabase.rpc('marc_sol_comercial_baixar') } catch { /* segue */ }
-    const [{ data, error }, { data: sal }] = await Promise.all([
+    const [{ data, error }, { data: sal }, { data: dem }] = await Promise.all([
       supabase.from('marc_sol_comercial')
         .select('id, unidade_id, revenda, sku, descricao, quantidade_paletes, motivo, status, criado_por_nome, data_evento, created_at')
         .order('created_at', { ascending: false }),
       supabase.from('vw_marc_sol_comercial_saldo')
         .select('unidade_id, sku, reservado_paletes, puxado_paletes, restante_paletes'),
+      supabase.from('vw_marc_demanda_mes').select('unidade_id, sku, demanda'),
     ])
     if (error) setErro(error.message)
     setLista(data ?? [])
@@ -43,8 +45,13 @@ export default function SolicitacaoComercial() {
       `${s.unidade_id}|${s.sku}`,
       { reservado: Number(s.reservado_paletes) || 0, puxado: Number(s.puxado_paletes) || 0, restante: Number(s.restante_paletes) || 0 },
     ])))
+    setDemanda(Object.fromEntries((dem ?? []).map((d) => [`${d.unidade_id}|${d.sku}`, Number(d.demanda) || 0])))
     setLoading(false)
   }, [])
+
+  // true = SKU tem demanda aprovada do mês naquele CD (>0). Sem demanda, a
+  // solicitação é inerte no motor (não reserva estoque) — só sinaliza.
+  const temDemanda = useCallback((unidade_id, sku) => (demanda[`${unidade_id}|${String(sku).trim()}`] ?? 0) > 0, [demanda])
 
   useEffect(() => {
     supabase.from('unidades').select('id, nome').eq('tipo', 'revenda').eq('ativo', true).order('nome')
@@ -149,8 +156,16 @@ export default function SolicitacaoComercial() {
               onChange={(e) => setForm((f) => ({ ...f, motivo: e.target.value }))}
               className="border border-cobeb-border rounded-lg px-2 py-1 text-xs col-span-2 sm:col-span-4" />
           </div>
-          <div className="flex items-center justify-between">
-            <p className="text-[11px] text-slate-400">Pendentes são descontados do estoque na Sugestão de Puxada.</p>
+          <div className="flex items-center justify-between gap-2">
+            {form.unidade_id && form.sku.trim() ? (
+              temDemanda(form.unidade_id, form.sku) ? (
+                <p className="text-[11px] text-emerald-700 font-semibold flex items-center gap-1"><Check size={12} /> Demanda OK — a reserva será descontada do estoque e puxada.</p>
+              ) : (
+                <p className="text-[11px] text-amber-700 font-semibold flex items-center gap-1"><AlertCircle size={12} /> Sem demanda do mês neste CD — será registrada, mas NÃO reserva estoque nem puxa.</p>
+              )
+            ) : (
+              <p className="text-[11px] text-slate-400">Só pendentes COM demanda do mês são descontados do estoque na Sugestão de Puxada.</p>
+            )}
             <button onClick={salvar} disabled={salvando}
               className="flex items-center gap-1.5 bg-cobeb-navy text-white rounded-lg px-3 py-1 text-xs font-semibold hover:bg-cobeb-navy/90 disabled:opacity-50">
               <Plus size={13} /> {salvando ? 'Salvando…' : 'Adicionar'}
@@ -179,6 +194,7 @@ export default function SolicitacaoComercial() {
                     <th className="text-left px-2 py-1.5 font-semibold">CD</th>
                     <th className="text-left px-2 py-1.5 font-semibold">SKU</th>
                     <th className="text-left px-2 py-1.5 font-semibold">Produto</th>
+                    <th className="text-center px-2 py-1.5 font-semibold">Demanda</th>
                     <th className="text-right px-2 py-1.5 font-semibold">Paletes</th>
                     <th className="text-right px-2 py-1.5 font-semibold">Puxado / Restante</th>
                     <th className="text-left px-2 py-1.5 font-semibold">Motivo</th>
@@ -200,11 +216,16 @@ export default function SolicitacaoComercial() {
                       <td className="px-2 py-1.5 text-slate-500 whitespace-nowrap">{r.revenda || nomeCD[r.unidade_id] || '—'}</td>
                       <td className="px-2 py-1.5 font-mono text-slate-600">{r.sku}</td>
                       <td className="px-2 py-1.5 text-cobeb-text min-w-[160px]">{r.descricao || '—'}</td>
+                      <td className="px-2 py-1.5 text-center whitespace-nowrap">
+                        {temDemanda(r.unidade_id, r.sku)
+                          ? <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200">OK</span>
+                          : <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 border border-amber-200">Sem demanda</span>}
+                      </td>
                       <td className="px-2 py-1.5 text-right tabular-nums font-semibold text-cobeb-navy">{fmt(r.quantidade_paletes)}</td>
                       <td className="px-2 py-1.5 text-right tabular-nums whitespace-nowrap">
                         {(() => {
                           const s = saldo[`${r.unidade_id}|${r.sku}`]
-                          if (r.status !== 'PENDENTE' || !s) return <span className="text-slate-300">—</span>
+                          if (r.status !== 'PENDENTE' || !s || !temDemanda(r.unidade_id, r.sku)) return <span className="text-slate-300">—</span>
                           return <span className="text-slate-500">{fmt(s.puxado)} / <b className="text-amber-700">{fmt(s.restante)}</b></span>
                         })()}
                       </td>

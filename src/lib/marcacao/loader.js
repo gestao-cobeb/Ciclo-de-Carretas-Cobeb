@@ -128,6 +128,18 @@ export function normAlocacao(rows) {
   }))
 }
 
+/**
+ * Demanda aprovada do mês por (unidade, sku), de vw_marc_demanda_mes (script 136).
+ * demanda > 0 ⇒ o SKU tem demanda aprovada naquele CD. SKU ausente ⇒ sem demanda.
+ */
+export function normDemandaMes(rows) {
+  return (rows ?? []).map((r) => ({
+    unidade_id: r.unidade_id,
+    sku: s(r.sku),
+    demanda: n(r.demanda),
+  }))
+}
+
 export function normVendaPonderada(rows) {
   return (rows ?? []).map((r) => ({
     unidade_id: r.unidade_id,
@@ -204,7 +216,7 @@ export async function carregarDadosMarcacao(supabase, opts = {}) {
 
   const [
     estoqueRows, politicaRows, cadastroRows, solRows,
-    d0d1Rows, sazRows, curvaRows, stockoutRows, vpRows, alocRows,
+    d0d1Rows, sazRows, curvaRows, stockoutRows, vpRows, alocRows, demandaRows,
   ] = await Promise.all([
     dataEstoque
       ? fetchAllPages(() => porUnidade(
@@ -233,6 +245,8 @@ export async function carregarDadosMarcacao(supabase, opts = {}) {
       supabase.from('marc_venda_ponderada').select('unidade_id, sku, venda_ponderada_dia, venda_1m, venda_2m, venda_3m'))),
     fetchAllPages(() => porUnidade(
       supabase.from('marc_alocacao').select('unidade_id, sku, fabrica_origem, embalagem, semana, fornecimento_hl'))),
+    fetchAllPages(() => porUnidade(
+      supabase.from('vw_marc_demanda_mes').select('unidade_id, sku, demanda'))),
   ])
 
   return {
@@ -246,6 +260,7 @@ export async function carregarDadosMarcacao(supabase, opts = {}) {
     stockout: normStockout(stockoutRows),
     vendaPonderada: normVendaPonderada(vpRows),
     alocacao: normAlocacao(alocRows),
+    demandaMes: normDemandaMes(demandaRows),
     _data_ref: dataEstoque,
   }
 }
