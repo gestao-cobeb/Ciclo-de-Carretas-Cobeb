@@ -153,12 +153,26 @@ test('sem política (com venda) → entra como SEM POLÍTICA, sem sugestão', ()
   assert.equal(r[0].dias_atual, 3)          // 30/10
 })
 
-test('sem política + cesta foco (stockout) → aparece com cesta_foco', () => {
+test('sem política + cesta foco (stockout) SEM demanda → SEM POLÍTICA', () => {
   const r = sugerirPuxadaDiaria(dados({
     estoque: [estoque(1, 10)], politica: [], stockout: [{ sku: 1, categoria: 'STOCK OUT' }],
   }), { hoje: HOJE })
   assert.equal(r[0].urgencia, 'SEM POLÍTICA')
   assert.equal(r[0].cesta_foco, true)
+})
+
+test('sem política mas COM demanda → política padrão mín4/obj10/máx14', () => {
+  const r = sugerirPuxadaDiaria(dados({
+    estoque: [estoque(30, 10)], politica: [],
+    cadastro: [{ sku: 1, fator_hecto: 0.5, caixas_pallet: 14 }],   // hpp = 7
+    demandaMes: [{ unidade_id: 'U1', sku: 1, demanda: 100 }],
+  }), { hoje: HOJE })
+  assert.equal(r[0].politica_padrao, true)
+  assert.equal(r[0].min_dias, 4)
+  assert.equal(r[0].obj_dias, 10)
+  assert.equal(r[0].max_dias, 14)
+  assert.notEqual(r[0].urgencia, 'SEM POLÍTICA')
+  assert.ok(r[0].paletes_sugeridos > 0)        // 3 dias < min 4 → puxa
 })
 
 test('sem venda e sem demanda → SEM HISTÓRICO', () => {

@@ -187,7 +187,8 @@ export function sugerirPuxadaDiaria(dados, opts = {}) {
     const tend = saz.get(k(unidade, sku)) ?? ''
     if (tend === 'bloqueio') continue
 
-    const pol = polUS.get(k(unidade, sku))
+    let pol = polUS.get(k(unidade, sku))
+    let politicaPadrao = false
     const cad = cadSku.get(String(sku))
     const hpp = hlPorPalete(pol, cad)
     const fatorHecto = num(cad?.fator_hecto)
@@ -241,9 +242,15 @@ export function sugerirPuxadaDiaria(dados, opts = {}) {
       continue
     }
 
-    // Sem política: não dá para calcular alvo (min/obj/máx), mas NÃO some calado —
-    // entra como SEM POLÍTICA (pal=0), visível e sinalizado. Mostra estoque/venda e
-    // dias de cobertura para dar pra agir (ex.: stockout sem política = ruptura).
+    // Sem política cadastrada:
+    //   • COM demanda do mês → usa política PADRÃO (mín 4 / obj 10 / máx 14) e
+    //     calcula normalmente (regra do Lucas); marca politica_padrao.
+    //   • SEM demanda → entra como SEM POLÍTICA (pal=0), visível e sinalizado, para
+    //     não sumir calado (ex.: stockout sem política = ruptura).
+    if (!pol && temDemanda) {
+      pol = { min_dias: 4, obj_dias: 10, max_dias: 14 }
+      politicaPadrao = true
+    }
     if (!pol) {
       const estCxSP = hlParaCx(estoqueBrutoHl, fatorHecto)
       const diasSP = diasEstoque(estoqueBrutoHl, vendaDia)
@@ -351,6 +358,7 @@ export function sugerirPuxadaDiaria(dados, opts = {}) {
       estoque_pl: hpp > 0 ? r1(estoqueRealHl / hpp) : null,
       sol_comercial_pl: hpp > 0 ? r1(solHl / hpp) : 0,   // venda acordada restante (paletes)
       tem_demanda: temDemanda, demanda_mes: demandaMes,  // demanda aprovada do mês neste CD
+      politica_padrao: politicaPadrao,                   // usou mín4/obj10/máx14 por falta de cadastro
       max_pl: hpp > 0 && vendaDia > 0 ? r1((maxDias * vendaDia) / hpp) : null,
       obj_pl: hpp > 0 && vendaDia > 0 ? r1((objDias * vendaDia) / hpp) : null,
       d0_caixas: r1(d01.d0_caixas), d1_caixas: r1(d01.d1_caixas),

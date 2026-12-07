@@ -59,8 +59,11 @@ function Linha({ s, nomeCD }) {
         {s.venda_tendencia === 'estavel' && <span className="text-slate-400" title="em linha com a média de 3 meses">≈</span>}
         {!s.venda_tendencia && <span className="text-slate-300">—</span>}
       </td>
-      <td className="px-2 py-1.5 text-center tabular-nums text-slate-400 whitespace-nowrap">
-        {fmt(s.min_dias)}/{fmt(s.obj_dias)}/{fmt(s.max_dias)}
+      <td className="px-2 py-1.5 text-center tabular-nums whitespace-nowrap"
+        title={s.politica_padrao ? 'Política padrão 4/10/14 — SKU sem cadastro no Painel, mas com demanda' : undefined}>
+        <span className={s.politica_padrao ? 'text-violet-600 font-semibold' : 'text-slate-400'}>
+          {fmt(s.min_dias)}/{fmt(s.obj_dias)}/{fmt(s.max_dias)}{s.politica_padrao ? ' *' : ''}
+        </span>
       </td>
       <td className="px-2 py-1.5 text-right tabular-nums font-black text-cobeb-navy">{s.paletes_sugeridos || '—'}</td>
     </tr>
