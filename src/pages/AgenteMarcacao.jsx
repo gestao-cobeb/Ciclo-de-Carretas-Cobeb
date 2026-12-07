@@ -285,22 +285,33 @@ export default function AgenteMarcacao() {
     await carregarSaz()
   }
 
-  const visiveis = useMemo(() => {
-    let base = mostrarTodos ? sugestoes : sugestoes.filter((s) => ACIONAVEIS.has(s.urgencia))
-    if (urgFiltro) base = base.filter((s) => s.urgencia === urgFiltro)
+  // Universo após os filtros de CONTEÚDO (demanda, cesta foco, abaixo do mínimo).
+  // NÃO aplica a seleção de urgência (os cards são o seletor) nem "mostrar todos".
+  // É a base tanto dos cards de resumo quanto da tabela.
+  const filtradas = useMemo(() => {
+    let base = sugestoes
     if (soComDemanda) base = base.filter((s) => s.tem_demanda)
     if (soCestaFoco) base = base.filter((s) => s.cesta_foco)
     // Dias Real < mínimo (estrito): dias_atual 999 = sem giro, não conta.
     if (soAbaixoMin) base = base.filter((s) => s.min_dias > 0 && s.dias_atual < 999 && s.dias_atual < s.min_dias)
     return base
-  }, [sugestoes, mostrarTodos, urgFiltro, soComDemanda, soCestaFoco, soAbaixoMin])
+  }, [sugestoes, soComDemanda, soCestaFoco, soAbaixoMin])
 
+  const visiveis = useMemo(() => {
+    // Card selecionado vence: mostra aquela urgência mesmo sem "mostrar todos"
+    // (importante p/ OK e SEM HISTÓRICO, que não são acionáveis).
+    if (urgFiltro) return filtradas.filter((s) => s.urgencia === urgFiltro)
+    return mostrarTodos ? filtradas : filtradas.filter((s) => ACIONAVEIS.has(s.urgencia))
+  }, [filtradas, mostrarTodos, urgFiltro])
+
+  // Cards de resumo seguem os filtros de conteúdo (via filtradas), mas ignoram a
+  // seleção de urgência — senão clicar num card zeraria os outros.
   const kpis = useMemo(() => {
     const c = {}
-    sugestoes.forEach((s) => { c[s.urgencia] = (c[s.urgencia] ?? 0) + 1 })
-    const paletesTotal = sugestoes.reduce((a, s) => a + (s.paletes_sugeridos || 0), 0)
+    filtradas.forEach((s) => { c[s.urgencia] = (c[s.urgencia] ?? 0) + 1 })
+    const paletesTotal = filtradas.reduce((a, s) => a + (s.paletes_sugeridos || 0), 0)
     return { c, paletesTotal }
-  }, [sugestoes])
+  }, [filtradas])
 
   const carros = useMemo(() => montarCarros(sugestoes, Number(capacidade) || 28), [sugestoes, capacidade])
 
@@ -462,8 +473,8 @@ export default function AgenteMarcacao() {
             )}
 
             {/* KPIs — clicar num card filtra a tabela por aquela urgência (clicar de novo limpa) */}
-            <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
-              {['CRÍTICO', 'ALTO', 'MÉDIO', 'SAZ.ALTA'].map((u) => {
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+              {['CRÍTICO', 'ALTO', 'MÉDIO', 'SAZ.ALTA', 'OK'].map((u) => {
                 const ativo = urgFiltro === u
                 return (
                   <button key={u} type="button"
