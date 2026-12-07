@@ -137,6 +137,7 @@ export default function AgenteMarcacao() {
   const [porFabrica, setPorFabrica] = useState(false)
   const [soComDemanda, setSoComDemanda] = useState(false)  // filtra SKUs com demanda aprovada
   const [soCestaFoco, setSoCestaFoco] = useState(false)    // filtra SKUs de cesta foco (stockout)
+  const [soAbaixoMin, setSoAbaixoMin] = useState(false)    // filtra Dias Real < mínimo
   const [syncing, setSyncing] = useState(false)         // buscando estoque atual no Painel
   const [syncMsg, setSyncMsg] = useState(null)          // { ok, texto }
   const [capacidade, setCapacidade] = useState(28)
@@ -289,8 +290,10 @@ export default function AgenteMarcacao() {
     if (urgFiltro) base = base.filter((s) => s.urgencia === urgFiltro)
     if (soComDemanda) base = base.filter((s) => s.tem_demanda)
     if (soCestaFoco) base = base.filter((s) => s.cesta_foco)
+    // Dias Real < mínimo (estrito): dias_atual 999 = sem giro, não conta.
+    if (soAbaixoMin) base = base.filter((s) => s.min_dias > 0 && s.dias_atual < 999 && s.dias_atual < s.min_dias)
     return base
-  }, [sugestoes, mostrarTodos, urgFiltro, soComDemanda, soCestaFoco])
+  }, [sugestoes, mostrarTodos, urgFiltro, soComDemanda, soCestaFoco, soAbaixoMin])
 
   const kpis = useMemo(() => {
     const c = {}
@@ -410,7 +413,12 @@ export default function AgenteMarcacao() {
                 <Download size={13} /> Exportar .xls
               </button>
 
-              <label className="flex items-center gap-1.5 text-xs text-slate-600 ml-auto" title="Só produtos de stockout (cesta foco)">
+              <label className="flex items-center gap-1.5 text-xs text-slate-600 ml-auto" title="Dias Real abaixo do mínimo da política">
+                <input type="checkbox" checked={soAbaixoMin} onChange={(e) => setSoAbaixoMin(e.target.checked)} />
+                <span className="text-red-600 font-bold">▼</span> Abaixo do mínimo
+              </label>
+
+              <label className="flex items-center gap-1.5 text-xs text-slate-600" title="Só produtos de stockout (cesta foco)">
                 <input type="checkbox" checked={soCestaFoco} onChange={(e) => setSoCestaFoco(e.target.checked)} />
                 <span className="text-orange-600 font-bold">★</span> Só cesta foco
               </label>
