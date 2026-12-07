@@ -141,7 +141,7 @@ export default function DashboardComercial() {
         supabase.from('unidades').select('id, nome, codigo_ambev').eq('tipo', 'fabrica').eq('ativo', true).order('nome'),
         supabase.from('unidades').select('nome, tipo, codigo_ambev').not('codigo_ambev', 'is', null),
         supabase.from('depara_zero').select('cod_promax, tipo'),
-        supabase.from('demanda').select('cod_promax, segmento'),
+        supabase.from('depara_high_end').select('cod_promax, segmento'),
         supabase.from('precos_fabrica')
           .select('codigo, tabela, preco_total, data_vigencia, data_fim_vigencia')
           .not('data_vigencia', 'is', null)

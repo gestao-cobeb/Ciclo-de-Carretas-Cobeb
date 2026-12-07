@@ -95,6 +95,7 @@ export default function Importacao() {
   const [baixandoPreco,       setBaixandoPreco]       = useState(false)
   const [baixandoDemanda,     setBaixandoDemanda]     = useState(false)
   const [baixandoDeParaZero,  setBaixandoDeParaZero]  = useState(false)
+  const [baixandoDeParaHE,    setBaixandoDeParaHE]    = useState(false)
 
   // De-Para Zero
   const fileRefDeParaZero = useRef(null)
@@ -105,6 +106,16 @@ export default function Importacao() {
   const [importResultDeParaZero, setImportResultDeParaZero] = useState(null)
   const [confirmarDelDeParaZero, setConfirmarDelDeParaZero] = useState(false)
   const [excluindoDeParaZero,    setExcluindoDeParaZero]    = useState(false)
+
+  // De-Para High End
+  const fileRefDeParaHE = useRef(null)
+  const [infoDeParaHE,         setInfoDeParaHE]         = useState(null)
+  const [pendingFileDeParaHE,  setPendingFileDeParaHE]  = useState(null)
+  const [fileErrorDeParaHE,    setFileErrorDeParaHE]    = useState('')
+  const [importingDeParaHE,    setImportingDeParaHE]    = useState(false)
+  const [importResultDeParaHE, setImportResultDeParaHE] = useState(null)
+  const [confirmarDelDeParaHE, setConfirmarDelDeParaHE] = useState(false)
+  const [excluindoDeParaHE,    setExcluindoDeParaHE]    = useState(false)
 
   // Tabela de Demanda
   const fileRefDemanda = useRef(null)
@@ -130,13 +141,14 @@ export default function Importacao() {
 
   async function carregar() {
     setLoading(true)
-    const [peds, { data: unis }, prods, { count: precosCount, data: precosData }, { count: demandaCount, data: demandaData }, { count: deParaZeroCount, data: deParaZeroData }] = await Promise.all([
+    const [peds, { data: unis }, prods, { count: precosCount, data: precosData }, { count: demandaCount, data: demandaData }, { count: deParaZeroCount, data: deParaZeroData }, { count: deParaHECount, data: deParaHEData }] = await Promise.all([
       fetchAllPages(() => supabase.from('pedidos').select('arquivo_origem, data_puxada, viagem_id, importado_em, status')),
       supabase.from('unidades').select('id, nome, codigo, codigo_ambev, cidade, tipo').order('nome'),
       fetchAllPages(() => supabase.from('produtos_catalogo').select('arquivo_origem, importado_em')),
       supabase.from('precos_fabrica').select('importado_em', { count: 'exact' }).order('importado_em', { ascending: false }).limit(1),
       supabase.from('demanda').select('versao, ano, importado_em', { count: 'exact' }).order('importado_em', { ascending: false }).limit(1),
       supabase.from('depara_zero').select('importado_em', { count: 'exact' }).order('importado_em', { ascending: false }).limit(1),
+      supabase.from('depara_high_end').select('importado_em', { count: 'exact' }).order('importado_em', { ascending: false }).limit(1),
     ])
 
     const map = {}
@@ -188,6 +200,7 @@ export default function Importacao() {
       importado_em: demandaData?.[0]?.importado_em ?? null,
     } : null)
     setInfoDeParaZero(deParaZeroCount ? { total: deParaZeroCount, importado_em: deParaZeroData?.[0]?.importado_em ?? null } : null)
+    setInfoDeParaHE(deParaHECount ? { total: deParaHECount, importado_em: deParaHEData?.[0]?.importado_em ?? null } : null)
 
     setLoading(false)
   }
@@ -650,6 +663,75 @@ export default function Importacao() {
     await carregar()
   }
 
+  // ── De-Para High End (planilha "DE PARA HIGH END.xlsx") ──
+  // Colunas: Cod Promax | Cod Sap | Produto | Tipo | Segmento (='HIGH END')
+  function handleFileChangeDeParaHE(e) {
+    const file = e.target.files?.[0]
+    if (fileRefDeParaHE.current) fileRefDeParaHE.current.value = ''
+    setFileErrorDeParaHE(''); setImportResultDeParaHE(null); setPendingFileDeParaHE(null)
+    if (!file) return
+    if (!file.name.endsWith('.xlsx') && !file.name.endsWith('.XLSX')) {
+      setFileErrorDeParaHE('Selecione um arquivo .xlsx')
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = ev => {
+      try {
+        const wb = XLSX.read(ev.target.result, { type: 'array', cellDates: false })
+        const ws = wb.Sheets[wb.SheetNames[0]]
+        const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true })
+        const dataRows = rows.slice(1).filter(r => r[0])   // precisa do Cod Promax (chave)
+        if (!dataRows.length) { setFileErrorDeParaHE('Arquivo sem dados válidos.'); return }
+        const segmentos = [...new Set(dataRows.map(r => String(r[4]).trim()).filter(Boolean))]
+        setPendingFileDeParaHE({ name: file.name, data: dataRows, count: dataRows.length, segmentos })
+      } catch {
+        setFileErrorDeParaHE('Erro ao ler o arquivo.')
+      }
+    }
+    reader.readAsArrayBuffer(file)
+  }
+
+  async function handleImportDeParaHE() {
+    if (!pendingFileDeParaHE) return
+    setImportingDeParaHE(true); setImportResultDeParaHE(null)
+    try {
+      const now = new Date().toISOString()
+      const records = pendingFileDeParaHE.data.map(r => ({
+        cod_promax:    r[0] !== '' ? String(r[0]).trim() : null,
+        cod_sap:       r[1] !== '' ? String(r[1]).trim() : null,
+        produto:       String(r[2] ?? '').trim() || null,
+        tipo:          String(r[3] ?? '').trim() || null,
+        segmento:      String(r[4] ?? '').trim(),
+        importado_em:  now,
+        importado_por: profile?.id,
+      })).filter(r => r.cod_promax)
+
+      const { error: delErr } = await supabase.from('depara_high_end').delete().neq('id', '00000000-0000-0000-0000-000000000000')
+      if (delErr) throw delErr
+
+      for (const batch of chunk(records, 500)) {
+        const { error } = await supabase.from('depara_high_end').insert(batch)
+        if (error) throw error
+      }
+
+      setImportResultDeParaHE({ ok: true, total: records.length })
+      setPendingFileDeParaHE(null)
+      await carregar()
+    } catch (err) {
+      setImportResultDeParaHE({ ok: false, msg: err.message || 'Erro ao importar.' })
+    } finally {
+      setImportingDeParaHE(false)
+    }
+  }
+
+  async function excluirDeParaHE() {
+    setExcluindoDeParaHE(true)
+    await supabase.from('depara_high_end').delete().neq('id', '00000000-0000-0000-0000-000000000000')
+    setConfirmarDelDeParaHE(false)
+    setExcluindoDeParaHE(false)
+    await carregar()
+  }
+
   // ── tabela de demanda ─────────────────────────────────────────────────────────
 
   function handleFileChangeDemanda(e) {
@@ -864,6 +946,22 @@ export default function Importacao() {
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([header, ...rows]), 'De Para')
       XLSX.writeFile(wb, 'DEPARAZERO.xlsx')
     } finally { setBaixandoDeParaZero(false) }
+  }
+
+  async function baixarDeParaHE() {
+    setBaixandoDeParaHE(true)
+    try {
+      const { data, error } = await supabase
+        .from('depara_high_end')
+        .select('cod_promax, cod_sap, produto, tipo, segmento')
+        .order('produto')
+      if (error || !data?.length) return
+      const header = ['Cod Promax', 'Cod Sap', 'Produto', 'Tipo', 'Segmento']
+      const rows = data.map(r => [r.cod_promax, r.cod_sap, r.produto, r.tipo, r.segmento])
+      const wb = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([header, ...rows]), 'Export')
+      XLSX.writeFile(wb, 'DE_PARA_HIGH_END.xlsx')
+    } finally { setBaixandoDeParaHE(false) }
   }
 
   return (
@@ -1456,6 +1554,102 @@ export default function Importacao() {
             </div>
           </div>
         )}
+
+        {/* ── Card: De-Para High End ── */}
+        <div className="bg-white rounded-2xl border border-cobeb-border overflow-hidden">
+          <div className="flex items-center gap-2.5 px-5 py-3.5 border-b border-cobeb-border">
+            <ArrowLeftRight size={16} className="text-cobeb-yellow" />
+            <span className="text-cobeb-text text-sm font-semibold">Importar De-Para High End</span>
+          </div>
+          <div className="p-4 space-y-3">
+            <input ref={fileRefDeParaHE} type="file" accept=".xlsx" onChange={handleFileChangeDeParaHE} className="hidden" />
+
+            {!pendingFileDeParaHE ? (
+              <button
+                onClick={() => fileRefDeParaHE.current?.click()}
+                className="w-full border-2 border-dashed border-cobeb-border hover:border-orange-500/50 rounded-xl py-6 flex flex-col items-center gap-2 transition-colors group"
+              >
+                <Upload size={18} className="text-slate-500 group-hover:text-cobeb-yellow transition-colors" />
+                <span className="text-slate-500 text-sm">Selecionar tabela de-para...</span>
+                <span className="text-slate-600 text-xs">DE PARA HIGH END.xlsx · Segmento High End · Substitui tudo</span>
+              </button>
+            ) : (
+              <div className="bg-[#EBF5FF] rounded-xl p-3.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                  <ArrowLeftRight size={16} className="text-cobeb-yellow shrink-0" />
+                  <div>
+                    <p className="text-cobeb-text text-sm font-medium">{pendingFileDeParaHE.name}</p>
+                    <p className="text-slate-500 text-xs">
+                      {pendingFileDeParaHE.count} produtos · {pendingFileDeParaHE.segmentos.join(' · ')}
+                    </p>
+                  </div>
+                </div>
+                <button onClick={() => { setPendingFileDeParaHE(null); setImportResultDeParaHE(null) }} className="text-slate-500 hover:text-slate-400">
+                  <X size={15} />
+                </button>
+              </div>
+            )}
+
+            {fileErrorDeParaHE && (
+              <div className="flex items-center gap-2 text-red-400 text-xs bg-red-500/10 rounded-xl px-4 py-3">
+                <AlertCircle size={13} className="shrink-0" />{fileErrorDeParaHE}
+              </div>
+            )}
+
+            {importResultDeParaHE && (
+              <div className={`rounded-xl px-4 py-3 text-xs ${importResultDeParaHE.ok ? 'bg-green-500/10' : 'bg-red-500/10'}`}>
+                {importResultDeParaHE.ok ? (
+                  <div className="flex items-center gap-1.5 text-green-400 font-semibold">
+                    <CheckCircle2 size={13} />
+                    {importResultDeParaHE.total} produtos importados com sucesso
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 text-red-400">
+                    <AlertCircle size={13} className="shrink-0" />{importResultDeParaHE.msg}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {pendingFileDeParaHE && (
+              <button
+                onClick={handleImportDeParaHE}
+                disabled={importingDeParaHE}
+                className="w-full bg-cobeb-navy hover:bg-cobeb-blue disabled:opacity-50 text-white text-sm font-semibold rounded-xl py-3 transition-colors flex items-center justify-center gap-2"
+              >
+                {importingDeParaHE
+                  ? <><div className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" />Importando...</>
+                  : <><Upload size={15} />Importar {pendingFileDeParaHE.count} produtos</>}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {infoDeParaHE && (
+          <div className="bg-white rounded-2xl border border-cobeb-border px-4 py-3 flex items-center justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-cobeb-text text-sm font-semibold">De-Para High End</p>
+              <p className="text-slate-500 text-xs mt-0.5">{infoDeParaHE.total} produtos · Importado em: {ptTs(infoDeParaHE.importado_em)}</p>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                onClick={baixarDeParaHE}
+                disabled={baixandoDeParaHE}
+                title="Baixar de-para high end"
+                className="w-8 h-8 rounded-lg bg-[#EBF5FF] border border-cobeb-border flex items-center justify-center text-slate-500 hover:text-cobeb-blue hover:border-cobeb-blue/40 transition-colors disabled:opacity-50 shrink-0"
+              >
+                {baixandoDeParaHE ? <div className="w-3.5 h-3.5 border-2 border-cobeb-blue/40 border-t-cobeb-blue rounded-full animate-spin" /> : <Download size={14} />}
+              </button>
+              <button
+                onClick={() => setConfirmarDelDeParaHE(true)}
+                title="Excluir de-para high end"
+                className="w-8 h-8 rounded-lg bg-[#EBF5FF] border border-cobeb-border flex items-center justify-center text-slate-500 hover:text-red-400 hover:border-red-500/40 transition-colors shrink-0"
+              >
+                <Trash2 size={14} />
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* ── Agente de Marcação: Alocação Semanal + Curva ABC ── */}
@@ -1598,6 +1792,36 @@ export default function Importacao() {
               <button onClick={excluirDeParaZero} disabled={excluindoDeParaZero}
                 className="flex-1 bg-red-500 hover:bg-red-600 disabled:opacity-50 text-white font-semibold py-4 rounded-2xl text-sm transition-colors">
                 {excluindoDeParaZero ? 'Excluindo...' : 'Excluir'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Modal confirmar exclusão — De-Para High End */}
+      {confirmarDelDeParaHE && (
+        <div className="fixed inset-0 bg-black/70 z-50 flex items-end">
+          <div className="w-full max-w-lg mx-auto bg-white rounded-t-3xl p-6 space-y-5">
+            <div className="w-10 h-1 bg-[#1E3A5F] rounded-full mx-auto" />
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-red-500/20 flex items-center justify-center shrink-0">
+                <AlertTriangle size={20} className="text-red-400" />
+              </div>
+              <div>
+                <p className="text-cobeb-text font-semibold text-base">Excluir De-Para High End</p>
+                <p className="text-slate-500 text-sm mt-2">
+                  Todos os <span className="text-red-400 font-semibold">{infoDeParaHE?.total} produtos</span> serão excluídos permanentemente.
+                </p>
+                <p className="text-red-400 text-xs mt-2 font-medium">Esta ação não pode ser desfeita.</p>
+              </div>
+            </div>
+            <div className="flex gap-3">
+              <button onClick={() => setConfirmarDelDeParaHE(false)}
+                className="flex-1 bg-[#EBF5FF] border border-cobeb-border text-slate-400 font-semibold py-4 rounded-2xl text-sm">
+                Cancelar
+              </button>
+              <button onClick={excluirDeParaHE} disabled={excluindoDeParaHE}
+                className="flex-1 bg-red-500 hover:bg-red-600 disabled:opacity-50 text-white font-semibold py-4 rounded-2xl text-sm transition-colors">
+                {excluindoDeParaHE ? 'Excluindo...' : 'Excluir'}
               </button>
             </div>
           </div>

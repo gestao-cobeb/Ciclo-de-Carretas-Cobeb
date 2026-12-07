@@ -656,7 +656,7 @@ export default function DashboardVolume() {
   useEffect(() => {
     Promise.all([
       supabase.from('depara_zero').select('cod_promax, tipo'),
-      supabase.from('demanda').select('cod_promax, segmento'),
+      supabase.from('depara_high_end').select('cod_promax, segmento'),
       supabase.from('unidades').select('codigo_ambev, tipo').not('codigo_ambev', 'is', null),
       supabase.from('unidades').select('id, nome').eq('tipo', 'revenda').eq('ativo', true).order('nome'),
     ]).then(([{ data: dpz }, { data: dem }, { data: unis }, { data: revs }]) => {
