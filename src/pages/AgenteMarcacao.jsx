@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback, Fragment } from 'react'
 import {
-  PackageSearch, LogOut, LayoutGrid, RefreshCw, AlertCircle, Target, CheckCircle2, CalendarRange, Plus, Trash2, Truck, Download,
+  PackageSearch, LogOut, LayoutGrid, RefreshCw, AlertCircle, Target, CheckCircle2, CalendarRange, Plus, Trash2, Truck, Download, DownloadCloud,
 } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import { useNavigate } from 'react-router-dom'
@@ -130,6 +130,8 @@ export default function AgenteMarcacao() {
   const [dataRef, setDataRef] = useState(null)
   const [mostrarTodos, setMostrarTodos] = useState(false)
   const [porFabrica, setPorFabrica] = useState(false)
+  const [syncing, setSyncing] = useState(false)         // buscando estoque atual no Painel
+  const [syncMsg, setSyncMsg] = useState(null)          // { ok, texto }
   const [capacidade, setCapacidade] = useState(28)
   const [urgFiltro, setUrgFiltro] = useState(null)       // card de urgência selecionado (Sugestão)
   const [statusFiltro, setStatusFiltro] = useState(null) // card de status selecionado (Validar)
@@ -166,6 +168,25 @@ export default function AgenteMarcacao() {
       setLoading(false)
     }
   }, [])
+
+  // Busca o estoque ATUAL no Painel Cobeb sob demanda (quando o sync diário das
+  // 08:00 não pegou o dado do dia). Dispara a Edge Function e recarrega. Mostra
+  // sempre o resultado — data nova ou o erro — nunca falha em silêncio.
+  const buscarEstoqueAtual = useCallback(async () => {
+    setSyncing(true); setSyncMsg(null)
+    try {
+      const { data, error } = await supabase.functions.invoke('sync_painel_estoque')
+      if (error) throw error
+      if (data?.ok === false) throw new Error(data.erro || 'Falha ao sincronizar.')
+      const dr = data?.data_ref ? data.data_ref.split('-').reverse().join('/') : '—'
+      setSyncMsg({ ok: true, texto: `Painel sincronizado — estoque de ${dr}.` })
+      await carregar(unidadeSel)
+    } catch (e) {
+      setSyncMsg({ ok: false, texto: `Não foi possível buscar o estoque: ${e?.message ?? e}` })
+    } finally {
+      setSyncing(false)
+    }
+  }, [unidadeSel, carregar])
 
   useEffect(() => {
     supabase.from('unidades').select('id, nome').eq('tipo', 'revenda').eq('ativo', true).order('nome')
@@ -361,9 +382,17 @@ export default function AgenteMarcacao() {
               </select>
 
               <button onClick={() => carregar(unidadeSel)} disabled={loading}
-                className="flex items-center gap-1.5 bg-cobeb-navy text-white rounded-lg px-2.5 py-1 text-xs font-semibold hover:bg-cobeb-navy/90 disabled:opacity-50">
+                className="flex items-center gap-1.5 bg-cobeb-navy text-white rounded-lg px-2.5 py-1 text-xs font-semibold hover:bg-cobeb-navy/90 disabled:opacity-50"
+                title="Recarrega a sugestão com o estoque já gravado no banco">
                 <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-                Atualizar
+                Recarregar
+              </button>
+
+              <button onClick={buscarEstoqueAtual} disabled={syncing || loading}
+                className="flex items-center gap-1.5 border border-cobeb-navy text-cobeb-navy rounded-lg px-2.5 py-1 text-xs font-semibold hover:bg-[#EBF5FF] disabled:opacity-50"
+                title="Baixa o estoque ATUAL do Painel Cobeb e regrava (use se o sync das 08:00 não pegou o dia)">
+                <DownloadCloud size={13} className={syncing ? 'animate-spin' : ''} />
+                {syncing ? 'Buscando…' : 'Buscar estoque atual'}
               </button>
 
               <button onClick={exportarSugestao} disabled={visiveis.length === 0}
@@ -387,6 +416,14 @@ export default function AgenteMarcacao() {
                 </span>
               )}
             </div>
+
+            {/* Resultado do "Buscar estoque atual" */}
+            {syncMsg && (
+              <div className={`rounded-xl px-3 py-2 text-xs flex items-start gap-2 ${syncMsg.ok ? 'bg-emerald-50 border border-emerald-200 text-emerald-700' : 'bg-red-50 border border-red-200 text-red-700'}`}>
+                {syncMsg.ok ? <CheckCircle2 size={14} className="shrink-0 mt-0.5" /> : <AlertCircle size={14} className="shrink-0 mt-0.5" />}
+                <span>{syncMsg.texto}</span>
+              </div>
+            )}
 
             {/* Erro */}
             {erro && (

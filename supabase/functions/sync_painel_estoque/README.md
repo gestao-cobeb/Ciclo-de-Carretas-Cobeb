@@ -24,12 +24,25 @@ supabase secrets set SYNC_SECRET=<string-aleatoria-forte>
 > ⚠ Use uma **conta de serviço** só-leitura no Painel, não a credencial pessoal.
 > Depois, apagar a senha em claro de `C:\Users\victo\Desktop\Crip.txt`.
 
+## Quem pode chamar
+Dois caminhos (a função checa sozinha — ver `autorizar()`):
+1. **Cron** (script `132`): header `x-sync-secret` == `SYNC_SECRET`.
+2. **Botão do app** ("Buscar estoque atual" na aba Sugestão de Puxada): usuário
+   autenticado com `profiles.perfil = 'admin'` (ou `acesso_total`). O
+   `supabase.functions.invoke` manda o JWT do usuário; a função valida e confere o perfil.
+
+A função responde CORS (preflight `OPTIONS`) porque o botão a chama do browser.
+
+> ⚠ Mantenha **`verify_jwt` DESLIGADO** nesta função. O cron chama sem JWT (só o
+> `x-sync-secret`); com `verify_jwt` ligado o gateway barraria o cron antes de rodar.
+> A autorização é feita **dentro** da função, cobrindo os dois casos.
+
 ## Deploy
 ```bash
-supabase functions deploy sync_painel_estoque
+supabase functions deploy sync_painel_estoque --no-verify-jwt
 ```
-A função valida o header `x-sync-secret`, então pode manter `verify_jwt` ligado ou não —
-o cron (script `132`) envia o segredo.
+Necessário **redeployar** após esta mudança (CORS + acesso admin) — senão o botão
+do app recebe 401/erro de CORS.
 
 ## Testar manualmente
 ```bash
