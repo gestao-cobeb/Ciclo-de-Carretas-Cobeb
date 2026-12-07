@@ -241,8 +241,28 @@ export function sugerirPuxadaDiaria(dados, opts = {}) {
       continue
     }
 
-    // Sem política: não dá para definir alvo → pula (igual ao Python)
-    if (!pol) continue
+    // Sem política: não dá para calcular alvo (min/obj/máx), mas NÃO some calado —
+    // entra como SEM POLÍTICA (pal=0), visível e sinalizado. Mostra estoque/venda e
+    // dias de cobertura para dar pra agir (ex.: stockout sem política = ruptura).
+    if (!pol) {
+      const estCxSP = hlParaCx(estoqueBrutoHl, fatorHecto)
+      const diasSP = diasEstoque(estoqueBrutoHl, vendaDia)
+      sugestoes.push({
+        unidade_id: unidade, sku, descricao, embalagem, empresa: cad?.empresa ?? '', fabrica, curva, cesta_foco: cestaFoco,
+        dias_atual: diasSP, dias_com_d01: diasSP, dias_no_recebimento: 999, lead_time_dias: LEAD_TIME_DIAS,
+        paletes_sugeridos: 0, base_venda: baseVenda,
+        obj_dias: 0, min_dias: 0, max_dias: 999,
+        urgencia: 'SEM POLÍTICA',
+        venda_dia_hl: r1(vendaPainelHl), venda_dia_cx: hlParaCx(vendaPainelHl, fatorHecto),
+        venda_pond_cx: vendaPondCx == null ? null : r1(vendaPondCx),
+        venda_tendencia: null, venda_delta_pct: null,
+        estoque_hl: estoqueBrutoHl, estoque_cx: estCxSP,
+        d0_caixas: 0, d1_caixas: 0, d01_caixas: 0, saldo_efetivo_cx: estCxSP,
+        hl_por_palete: hpp, produto_novo: false, estimativa_info: null, marcacao_d01_paletes: 0,
+        tem_demanda: temDemanda, demanda_mes: demandaMes,
+      })
+      continue
+    }
 
     const objDias = num(pol.obj_dias) || 7
     const minDias = num(pol.min_dias)
@@ -340,7 +360,7 @@ export function sugerirPuxadaDiaria(dados, opts = {}) {
     })
   }
 
-  const ordem = { 'CRÍTICO': 0, 'ALTO': 1, 'MÉDIO': 2, 'SAZ.ALTA': 3, 'OK': 4, 'SEM HISTÓRICO': 5 }
+  const ordem = { 'CRÍTICO': 0, 'ALTO': 1, 'MÉDIO': 2, 'SAZ.ALTA': 3, 'OK': 4, 'SEM HISTÓRICO': 5, 'SEM POLÍTICA': 6 }
   sugestoes.sort((a, b) =>
     (ordem[a.urgencia] ?? 9) - (ordem[b.urgencia] ?? 9) ||
     (b.produto_novo === true) - (a.produto_novo === true) ||
@@ -487,7 +507,7 @@ export function simularPuxada(dados, unidade, sku, paletes, opts = {}) {
   }
 }
 
-const _URGORD = { 'CRÍTICO': 0, 'ALTO': 1, 'MÉDIO': 2, 'SAZ.ALTA': 3, 'OK': 4, 'SEM HISTÓRICO': 5 }
+const _URGORD = { 'CRÍTICO': 0, 'ALTO': 1, 'MÉDIO': 2, 'SAZ.ALTA': 3, 'OK': 4, 'SEM HISTÓRICO': 5, 'SEM POLÍTICA': 6 }
 
 /**
  * Empacota os paletes sugeridos em "carros" (caminhões) por fábrica × CD.

@@ -144,9 +144,21 @@ test('sazonalidade bloqueio → fora do plano', () => {
   assert.equal(r.length, 0)
 })
 
-test('sem política (com venda) → não aparece', () => {
+test('sem política (com venda) → entra como SEM POLÍTICA, sem sugestão', () => {
   const r = sugerirPuxadaDiaria(dados({ estoque: [estoque(30)] }), { hoje: HOJE })
-  assert.equal(r.length, 0)
+  assert.equal(r.length, 1)
+  assert.equal(r[0].urgencia, 'SEM POLÍTICA')
+  assert.equal(r[0].paletes_sugeridos, 0)
+  assert.equal(r[0].estoque_hl, 30)
+  assert.equal(r[0].dias_atual, 3)          // 30/10
+})
+
+test('sem política + cesta foco (stockout) → aparece com cesta_foco', () => {
+  const r = sugerirPuxadaDiaria(dados({
+    estoque: [estoque(1, 10)], politica: [], stockout: [{ sku: 1, categoria: 'STOCK OUT' }],
+  }), { hoje: HOJE })
+  assert.equal(r[0].urgencia, 'SEM POLÍTICA')
+  assert.equal(r[0].cesta_foco, true)
 })
 
 test('sem venda e sem demanda → SEM HISTÓRICO', () => {

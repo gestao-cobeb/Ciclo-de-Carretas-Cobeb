@@ -75,6 +75,7 @@ const URG = {
   'SAZ.ALTA':      { ordem: 3, cls: 'bg-purple-100 text-purple-700 border-purple-200' },
   'OK':            { ordem: 4, cls: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
   'SEM HISTÓRICO': { ordem: 5, cls: 'bg-slate-100 text-slate-600 border-slate-200' },
+  'SEM POLÍTICA':  { ordem: 6, cls: 'bg-fuchsia-100 text-fuchsia-700 border-fuchsia-200' },
 }
 const ACIONAVEIS = new Set(['CRÍTICO', 'ALTO', 'MÉDIO', 'SAZ.ALTA'])
 
@@ -299,10 +300,13 @@ export default function AgenteMarcacao() {
 
   const visiveis = useMemo(() => {
     // Card selecionado vence: mostra aquela urgência mesmo sem "mostrar todos"
-    // (importante p/ OK e SEM HISTÓRICO, que não são acionáveis).
+    // (importante p/ OK, SEM HISTÓRICO e SEM POLÍTICA, que não são acionáveis).
     if (urgFiltro) return filtradas.filter((s) => s.urgencia === urgFiltro)
+    // Recortes específicos (cesta foco / abaixo do mínimo) mostram TUDO que casa,
+    // inclusive não-acionáveis — senão o item buscado (ex.: cesta foco SEM POLÍTICA) some.
+    if (soCestaFoco || soAbaixoMin) return filtradas
     return mostrarTodos ? filtradas : filtradas.filter((s) => ACIONAVEIS.has(s.urgencia))
-  }, [filtradas, mostrarTodos, urgFiltro])
+  }, [filtradas, mostrarTodos, urgFiltro, soCestaFoco, soAbaixoMin])
 
   // Cards de resumo seguem os filtros de conteúdo (via filtradas), mas ignoram a
   // seleção de urgência — senão clicar num card zeraria os outros.
