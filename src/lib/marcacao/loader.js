@@ -67,13 +67,21 @@ export function normCadastro(rows) {
   }))
 }
 
+/**
+ * Saldo da venda acordada, de vw_marc_sol_comercial_saldo (script 135):
+ * `restante_paletes` = reservado − puxado desde a solicitação. O motor consome
+ * esse RESTANTE como demanda (campo quantidade_paletes, status sempre PENDENTE —
+ * as cumpridas já saíram da view via baixa automática).
+ */
 export function normSolComercial(rows) {
-  return (rows ?? []).map((r) => ({
-    unidade_id: r.unidade_id,
-    sku: s(r.sku),
-    quantidade_paletes: n(r.quantidade_paletes),
-    status: s(r.status),
-  }))
+  return (rows ?? [])
+    .map((r) => ({
+      unidade_id: r.unidade_id,
+      sku: s(r.sku),
+      quantidade_paletes: n(r.restante_paletes ?? r.quantidade_paletes),
+      status: 'PENDENTE',
+    }))
+    .filter((r) => r.quantidade_paletes > 0)
 }
 
 export function normD0D1(rows) {
@@ -187,6 +195,13 @@ export async function carregarDadosMarcacao(supabase, opts = {}) {
 
   const [dataEstoque] = await Promise.all([maxDataRef(supabase, 'pe_estoque')])
 
+  // Baixa automática da venda acordada: PENDENTE cujo puxado já alcançou o
+  // reservado vira ATENDIDA no banco (script 135). Best-effort — não derruba o
+  // load se a função ainda não existir no Supabase ou num cliente sem .rpc.
+  if (typeof supabase.rpc === 'function') {
+    try { await supabase.rpc('marc_sol_comercial_baixar') } catch { /* segue com o saldo */ }
+  }
+
   const [
     estoqueRows, politicaRows, cadastroRows, solRows,
     d0d1Rows, sazRows, curvaRows, stockoutRows, vpRows, alocRows,
@@ -204,7 +219,8 @@ export async function carregarDadosMarcacao(supabase, opts = {}) {
       supabase.from('produtos_catalogo')
         .select('codigo, descricao, embalagem, empresa, linha_marca, caixas_pallet, nr_fator_conversao')),
     fetchAllPages(() => porUnidade(
-      supabase.from('marc_sol_comercial').select('unidade_id, sku, quantidade_paletes, status'))),
+      supabase.from('vw_marc_sol_comercial_saldo')
+        .select('unidade_id, sku, restante_paletes').gt('restante_paletes', 0))),
     fetchAllPages(() => porUnidade(
       supabase.from('vw_marc_d0d1').select('unidade_id, sku, data_marcacao, qtd_paletes, qtd_caixas'))),
     fetchAllPages(() => porUnidade(

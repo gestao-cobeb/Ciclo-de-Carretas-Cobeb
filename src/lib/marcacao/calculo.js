@@ -242,6 +242,14 @@ export function sugerirPuxadaDiaria(dados, opts = {}) {
     const minDias = num(pol.min_dias)
     const maxDias = num(pol.max_dias) || 999
 
+    // VENDA ACORDADA (Solicitação Comercial): restante reservado, em HL. Entra de
+    // DOIS jeitos distintos — não confundir (ver script 135):
+    //   • DIAS/URGÊNCIA: sai do disponível (estoque líquido) → fica CRÍTICO quando
+    //     o comprometido não cabe no estoque. É só exibição/urgência.
+    //   • ALVO/PALETES: é DEMANDA somada ao objetivo e ao teto, calculada sobre o
+    //     estoque FÍSICO (bruto) → puxa ACIMA do max_dias para cobrir o acordo.
+    //     Somar solHl nos dois lados (obj e teto) é o que fura a trava do máximo
+    //     sem liberar excesso para quem NÃO tem reserva.
     const solHl = solComerciaisHl(solUS, unidade, sku, hpp)
     const estoqueRealHl = Math.max(0, estoqueBrutoHl - solHl)
     const diasAtual = diasEstoque(estoqueRealHl, vendaDia)
@@ -252,14 +260,19 @@ export function sugerirPuxadaDiaria(dados, opts = {}) {
     // "Dias c/ D0/D1" do relatório: cobertura com o que vem, SEM descontar lead time.
     const diasComD01 = diasEstoque(estoqueComD01, vendaDia)
 
-    // Estoque projetado no recebimento (após lead time) — base da decisão.
+    // Estoque projetado no recebimento (após lead time) — base da URGÊNCIA (líquido).
     const estReceb = Math.max(0, estoqueComD01 - vendaDia * LEAD_TIME_DIAS)
     const diasReceb = diasEstoque(estReceb, vendaDia)
 
-    // Alvo em HL (ALTA força o máximo); trava dura: nunca acima do máximo.
+    // Estoque físico projetado (NÃO desconta a reserva) — base do ALVO em paletes.
+    // Sem reserva, é idêntico a estReceb → comportamento inalterado.
+    const estRecebFisico = Math.max(0, estoqueBrutoHl + d01.hl - vendaDia * LEAD_TIME_DIAS)
+
+    // Alvo em HL (ALTA força o máximo). A reserva (solHl) soma ao objetivo E ao
+    // teto → a parcela acordada fura o max_dias; cobertura normal segue travada.
     const alvoDias = tend === 'alta' ? maxDias : objDias
-    const maxSafeHl = Math.max(0, maxDias * vendaDia - estReceb)
-    const hlParaObj = Math.max(0, alvoDias * vendaDia - estReceb)
+    const maxSafeHl = Math.max(0, maxDias * vendaDia + solHl - estRecebFisico)
+    const hlParaObj = Math.max(0, alvoDias * vendaDia + solHl - estRecebFisico)
 
     let paletesSugeridos = 0
     if (hpp > 0) {
@@ -307,6 +320,7 @@ export function sugerirPuxadaDiaria(dados, opts = {}) {
       venda_tendencia: vendaTendencia, venda_delta_pct: vendaDeltaPct,
       estoque_hl: estoqueRealHl, estoque_cx: estoqueCx,
       estoque_pl: hpp > 0 ? r1(estoqueRealHl / hpp) : null,
+      sol_comercial_pl: hpp > 0 ? r1(solHl / hpp) : 0,   // venda acordada restante (paletes)
       max_pl: hpp > 0 && vendaDia > 0 ? r1((maxDias * vendaDia) / hpp) : null,
       obj_pl: hpp > 0 && vendaDia > 0 ? r1((objDias * vendaDia) / hpp) : null,
       d0_caixas: r1(d01.d0_caixas), d1_caixas: r1(d01.d1_caixas),

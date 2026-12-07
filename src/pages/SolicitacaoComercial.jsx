@@ -17,6 +17,7 @@ export default function SolicitacaoComercial() {
 
   const [unidades, setUnidades] = useState([])
   const [lista, setLista] = useState([])
+  const [saldo, setSaldo] = useState({})   // (unidade|sku) → { puxado, restante, reservado }
   const [form, setForm] = useState(VAZIO)
   const [loading, setLoading] = useState(false)
   const [erro, setErro] = useState(null)
@@ -26,11 +27,22 @@ export default function SolicitacaoComercial() {
 
   const carregar = useCallback(async () => {
     setLoading(true); setErro(null)
-    const { data, error } = await supabase.from('marc_sol_comercial')
-      .select('id, unidade_id, revenda, sku, descricao, quantidade_paletes, motivo, status, criado_por_nome, data_evento, created_at')
-      .order('created_at', { ascending: false })
+    // Baixa automática: PENDENTE cujo puxado já alcançou o reservado vira ATENDIDA
+    // no banco (script 135). Best-effort — não trava a tela se a função faltar.
+    try { await supabase.rpc('marc_sol_comercial_baixar') } catch { /* segue */ }
+    const [{ data, error }, { data: sal }] = await Promise.all([
+      supabase.from('marc_sol_comercial')
+        .select('id, unidade_id, revenda, sku, descricao, quantidade_paletes, motivo, status, criado_por_nome, data_evento, created_at')
+        .order('created_at', { ascending: false }),
+      supabase.from('vw_marc_sol_comercial_saldo')
+        .select('unidade_id, sku, reservado_paletes, puxado_paletes, restante_paletes'),
+    ])
     if (error) setErro(error.message)
     setLista(data ?? [])
+    setSaldo(Object.fromEntries((sal ?? []).map((s) => [
+      `${s.unidade_id}|${s.sku}`,
+      { reservado: Number(s.reservado_paletes) || 0, puxado: Number(s.puxado_paletes) || 0, restante: Number(s.restante_paletes) || 0 },
+    ])))
     setLoading(false)
   }, [])
 
@@ -168,6 +180,7 @@ export default function SolicitacaoComercial() {
                     <th className="text-left px-2 py-1.5 font-semibold">SKU</th>
                     <th className="text-left px-2 py-1.5 font-semibold">Produto</th>
                     <th className="text-right px-2 py-1.5 font-semibold">Paletes</th>
+                    <th className="text-right px-2 py-1.5 font-semibold">Puxado / Restante</th>
                     <th className="text-left px-2 py-1.5 font-semibold">Motivo</th>
                     <th className="text-left px-2 py-1.5 font-semibold">Lançado por</th>
                     <th className="text-center px-2 py-1.5 font-semibold">Data</th>
@@ -188,6 +201,13 @@ export default function SolicitacaoComercial() {
                       <td className="px-2 py-1.5 font-mono text-slate-600">{r.sku}</td>
                       <td className="px-2 py-1.5 text-cobeb-text min-w-[160px]">{r.descricao || '—'}</td>
                       <td className="px-2 py-1.5 text-right tabular-nums font-semibold text-cobeb-navy">{fmt(r.quantidade_paletes)}</td>
+                      <td className="px-2 py-1.5 text-right tabular-nums whitespace-nowrap">
+                        {(() => {
+                          const s = saldo[`${r.unidade_id}|${r.sku}`]
+                          if (r.status !== 'PENDENTE' || !s) return <span className="text-slate-300">—</span>
+                          return <span className="text-slate-500">{fmt(s.puxado)} / <b className="text-amber-700">{fmt(s.restante)}</b></span>
+                        })()}
+                      </td>
                       <td className="px-2 py-1.5 text-slate-500">{r.motivo || '—'}</td>
                       <td className="px-2 py-1.5 text-slate-500 whitespace-nowrap">{r.criado_por_nome || '—'}</td>
                       <td className="px-2 py-1.5 text-center text-slate-500 whitespace-nowrap">{dtBR(r.data_evento || r.created_at)}</td>

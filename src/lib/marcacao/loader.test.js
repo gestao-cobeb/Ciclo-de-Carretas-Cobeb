@@ -25,6 +25,7 @@ function makeBuilder(rows) {
   const b = {
     select() { return b },
     eq(col, val) { st.rows = st.rows.filter((x) => String(x[col]) === String(val)); return b },
+    gt(col, val) { st.rows = st.rows.filter((x) => Number(x[col]) > Number(val)); return b },
     order(col, opt) { st.ordered = col; st.asc = opt?.ascending ?? true; return b },
     limit(nn) { st.limitN = nn; return b },
     range(from, to) { return Promise.resolve({ data: apply().slice(from, to + 1), error: null }) },

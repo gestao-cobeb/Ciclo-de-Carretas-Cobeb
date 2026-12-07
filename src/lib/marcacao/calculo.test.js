@@ -193,6 +193,31 @@ test('solicitação não-pendente NÃO desconta', () => {
   assert.equal(r[0].estoque_hl, 100)
 })
 
+test('venda acordada: reserva grande PUXA ACIMA do máximo (fura o teto)', () => {
+  // estoque 140 = 14 dias (no máximo) → sem reserva sugeriria 0 e urgência OK.
+  // reserva 100 plt (700 HL) é venda acordada → tem de furar o teto max_dias.
+  const r = sugerirPuxadaDiaria(dados({
+    estoque: [estoque(140)], politica: [pol()], // hpp=7, venda=10, obj=7, max=14
+    solComercial: [{ unidade_id: 'U1', sku: 1, quantidade_paletes: 100, status: 'PENDENTE' }],
+  }), { hoje: HOJE })
+  // estRecebFisico = 140-20 = 120; hlParaObj = 70+700-120 = 650 → ceil(650/7)=93
+  //                  maxSafe  = 140+700-120 = 720 → floor(720/7)=102 → min=93
+  assert.equal(r[0].paletes_sugeridos, 93)       // muito acima dos 20 plt do máximo
+  assert.equal(r[0].sol_comercial_pl, 100)       // reserva exposta na linha
+  assert.equal(r[0].urgencia, 'CRÍTICO')         // comprometido não cabe no estoque
+})
+
+test('venda acordada: estoque já cobre reserva + objetivo → não puxa (só o que faltar)', () => {
+  // estoque 200 = 20 dias; reserva pequena (2 plt = 14 HL). O físico já cobre
+  // objetivo (7d) + a reserva → nada a puxar.
+  const r = sugerirPuxadaDiaria(dados({
+    estoque: [estoque(200)], politica: [pol()],
+    solComercial: [{ unidade_id: 'U1', sku: 1, quantidade_paletes: 2, status: 'PENDENTE' }],
+  }), { hoje: HOJE })
+  // estRecebFisico = 200-20 = 180; hlParaObj = 70+14-180 < 0 → 0
+  assert.equal(r[0].paletes_sugeridos, 0)
+})
+
 test('fábrica: anexa a fábrica da alocação à sugestão', () => {
   const d = dados({
     estoque: [estoque(30, 10)], politica: [pol()],
