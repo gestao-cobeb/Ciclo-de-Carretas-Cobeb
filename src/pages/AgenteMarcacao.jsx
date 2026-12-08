@@ -1,13 +1,29 @@
 import { useState, useEffect, useMemo, useCallback, Fragment } from 'react'
 import {
-  PackageSearch, LogOut, LayoutGrid, RefreshCw, AlertCircle, Target, CheckCircle2, CalendarRange, Plus, Trash2, Truck, Download, DownloadCloud,
+  PackageSearch, LogOut, LayoutGrid, RefreshCw, AlertCircle, Target, CheckCircle2, CalendarRange, Plus, Trash2, Truck, Download, DownloadCloud, FileText,
 } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { supabase } from '../lib/supabase'
+import { fetchInChunks } from '../lib/dbChunk'
 import { carregarDadosMarcacao, carregarMarcacaoValidacao } from '../lib/marcacao/loader'
-import { sugerirPuxadaDiaria, validarMarcacao, montarCarros } from '../lib/marcacao/calculo'
+import { sugerirPuxadaDiaria, validarMarcacao } from '../lib/marcacao/calculo'
+import { gerarOrdemColetaPdf } from '../lib/ordemColetaPdf'
+
+// Gera os horários de islote a partir do intervalo (min). 60 → 00:00-01:00 …
+// 23:00-23:59; 120 → 00:00-02:00 … 22:00-23:59 (o último fecha em 23:59).
+function gerarIslotes(intervaloMin) {
+  const step = intervaloMin === 60 ? 1 : 2
+  const out = []
+  for (let h = 0; h < 24; h += step) {
+    const fim = h + step
+    const ini = `${String(h).padStart(2, '0')}:00`
+    const fimStr = fim >= 24 ? '23:59' : `${String(fim).padStart(2, '0')}:00`
+    out.push(`${ini} - ${fimStr}`)
+  }
+  return out
+}
 
 const fmt = (n) => Number(n ?? 0).toLocaleString('pt-BR', { maximumFractionDigits: 1 })
 const nd = (v) => (v == null || v >= 999 ? '—' : fmt(v))   // dias
@@ -144,7 +160,16 @@ export default function AgenteMarcacao() {
   const [soAbaixoMin, setSoAbaixoMin] = useState(false)    // filtra Dias Real < mínimo
   const [syncing, setSyncing] = useState(false)         // buscando estoque atual no Painel
   const [syncMsg, setSyncMsg] = useState(null)          // { ok, texto }
-  const [capacidade, setCapacidade] = useState(28)
+  // Carros — Ordem de Coleta a partir dos pedidos reais (agrupados por nº pedido)
+  const [pedidosRaw, setPedidosRaw] = useState([])
+  const [carrosLoading, setCarrosLoading] = useState(false)
+  const [carrosErro, setCarrosErro] = useState(null)
+  const [unidadesFull, setUnidadesFull] = useState([])   // todas unidades c/ endereço/ambev
+  const [islotes, setIslotes] = useState({})             // unidade_id(fábrica) -> intervalo_min
+  const [motoristas, setMotoristas] = useState([])       // profiles tipo motorista
+  const [agend, setAgend] = useState({})                 // numero_pedido -> { placa_cavalo, placa_carreta, motorista_id, horario_agendamento }
+  const [dataColeta, setDataColeta] = useState('')       // filtro de data da aba Carros
+  const [salvandoAg, setSalvandoAg] = useState(null)     // numero_pedido salvando
   const [urgFiltro, setUrgFiltro] = useState(null)       // card de urgência selecionado (Sugestão)
   const [statusFiltro, setStatusFiltro] = useState(null) // card de status selecionado (Validar)
   // Validar Marcação
@@ -320,7 +345,147 @@ export default function AgenteMarcacao() {
     return { c, paletesTotal }
   }, [filtradas])
 
-  const carros = useMemo(() => montarCarros(sugestoes, Number(capacidade) || 28), [sugestoes, capacidade])
+  // ── Carros (Ordem de Coleta) ───────────────────────────────────────────────
+  const carregarCarros = useCallback(async () => {
+    setCarrosLoading(true); setCarrosErro(null)
+    try {
+      const [peds, unis, isl, mots] = await Promise.all([
+        supabase.from('pedidos')
+          .select('numero_pedido, data_puxada, placa, fabrica, codigo_fabrica, revenda, codigo_revenda, unidade_id, cod_produto, descricao, qtde_pallets, qtde_skus, status')
+          .order('data_puxada', { ascending: false }).order('numero_pedido'),
+        supabase.from('unidades').select('id, nome, codigo, codigo_ambev, tipo, endereco, cidade'),
+        supabase.from('fabrica_islotes').select('unidade_id, intervalo_min'),
+        supabase.from('profiles').select('id, nome, cpf').eq('perfil', 'motorista').eq('ativo', true).order('nome'),
+      ])
+      if (peds.error) throw peds.error
+      const lista = (peds.data ?? []).filter((p) => p.status !== 'cancelado')
+      setPedidosRaw(lista)
+      setUnidadesFull(unis.data ?? [])
+      const im = {}; (isl.data ?? []).forEach((r) => { im[r.unidade_id] = r.intervalo_min }); setIslotes(im)
+      setMotoristas(mots.data ?? [])
+      const nums = [...new Set(lista.map((p) => p.numero_pedido))]
+      const ags = nums.length
+        ? await fetchInChunks(nums, (chunk) => supabase.from('ordem_coleta_agendamento').select('*').in('numero_pedido', chunk))
+        : []
+      const am = {}; (ags ?? []).forEach((a) => { am[a.numero_pedido] = a }); setAgend(am)
+    } catch (e) {
+      // "falha vira nada aconteceu" é o pecado deste sistema: mostrar sempre o erro.
+      setCarrosErro(e?.message ?? 'Erro ao carregar os pedidos.')
+      setPedidosRaw([])
+    } finally {
+      setCarrosLoading(false)
+    }
+  }, [])
+
+  useEffect(() => { if (aba === 'carros') carregarCarros() }, [aba, carregarCarros])
+
+  const datasCarros = useMemo(
+    () => [...new Set(pedidosRaw.map((p) => p.data_puxada))].sort().reverse(),
+    [pedidosRaw],
+  )
+  useEffect(() => {
+    if (datasCarros.length && !datasCarros.includes(dataColeta)) setDataColeta(datasCarros[0])
+  }, [datasCarros, dataColeta])
+
+  // unidade por codigo_ambev → casa com pedidos.codigo_fabrica / codigo_revenda
+  const unidadeByAmbev = useMemo(() => {
+    const m = {}
+    unidadesFull.forEach((u) => { if (u.codigo_ambev) m[String(u.codigo_ambev)] = u })
+    return m
+  }, [unidadesFull])
+
+  const carrosPedidos = useMemo(() => {
+    let base = pedidosRaw
+    if (dataColeta) base = base.filter((p) => p.data_puxada === dataColeta)
+    if (unidadeSel) base = base.filter((p) => p.unidade_id === unidadeSel)
+    const map = new Map()
+    for (const p of base) {
+      const key = p.numero_pedido
+      if (!map.has(key)) {
+        map.set(key, {
+          numero_pedido: p.numero_pedido, data_puxada: p.data_puxada, placa: p.placa,
+          fabrica: p.fabrica, codigo_fabrica: p.codigo_fabrica,
+          revenda: p.revenda, codigo_revenda: p.codigo_revenda, unidade_id: p.unidade_id,
+          itens: [], total_paletes: 0, total_caixas: 0,
+        })
+      }
+      const g = map.get(key)
+      g.itens.push(p)
+      g.total_paletes += Number(p.qtde_pallets) || 0
+      g.total_caixas += Number(p.qtde_skus) || 0
+    }
+    return [...map.values()].sort((a, b) =>
+      (a.fabrica || '').localeCompare(b.fabrica || '') || Number(a.numero_pedido) - Number(b.numero_pedido))
+  }, [pedidosRaw, dataColeta, unidadeSel])
+
+  function setAgendField(numero, field, value) {
+    setAgend((prev) => ({ ...prev, [numero]: { ...(prev[numero] || {}), [field]: value } }))
+  }
+
+  function islotesDoGrupo(g) {
+    const fab = unidadeByAmbev[String(g.codigo_fabrica)]
+    const intervalo = (fab && islotes[fab.id]) || 120
+    return gerarIslotes(intervalo)
+  }
+
+  async function salvarAgendamento(numero, placaDefault) {
+    setSalvandoAg(numero)
+    const a = agend[numero] || {}
+    const payload = {
+      numero_pedido: numero,
+      placa_cavalo: (a.placa_cavalo ?? placaDefault) || null,
+      placa_carreta: a.placa_carreta || null,
+      motorista_id: a.motorista_id || null,
+      horario_agendamento: a.horario_agendamento || null,
+      atualizado_em: new Date().toISOString(),
+      atualizado_por: profile?.id ?? null,
+    }
+    const { error } = await supabase.from('ordem_coleta_agendamento').upsert(payload, { onConflict: 'numero_pedido' })
+    setSalvandoAg(null)
+    if (error) { alert('Erro ao salvar: ' + error.message); return }
+    // reflete o que foi salvo (inclusive a placa default aplicada)
+    setAgend((prev) => ({ ...prev, [numero]: { ...payload } }))
+  }
+
+  function baixarOrdemColeta(g) {
+    const fab = unidadeByAmbev[String(g.codigo_fabrica)]   // fábrica destino (carrega)
+    const cd = unidadeByAmbev[String(g.codigo_revenda)]    // filial/CD de origem
+    const a = agend[g.numero_pedido] || {}
+    const mot = motoristas.find((m) => m.id === a.motorista_id)
+    const placaCav = (a.placa_cavalo ?? g.placa) || ''
+    gerarOrdemColetaPdf({
+      cabecalho: {
+        numero_pedido: g.numero_pedido,
+        data: dtBR(g.data_puxada),
+        placa_cavalo: placaCav,
+        filial_origem: cd?.cidade || g.revenda || '',
+        fab_destino: g.fabrica || '',
+      },
+      destino: {
+        fornecedor_codigo: fab?.codigo_ambev || g.codigo_fabrica || '',
+        fabrica: fab?.nome || g.fabrica || '',
+        endereco: fab?.endereco || '',
+      },
+      origem: {
+        data_retirada: dtBR(g.data_puxada),
+        cod_unidade: cd?.codigo_ambev || g.codigo_revenda || '',
+        unidade: cd?.nome || g.revenda || '',
+        endereco: cd?.endereco || '',
+        codigo_puxada: '',
+      },
+      veiculo: {
+        placa_cavalo: placaCav,
+        placa_carreta: a.placa_carreta || '',
+        motorista: mot?.nome || '',
+        cpf: mot?.cpf || '',
+        horario: a.horario_agendamento || '',
+        total_paletes: fmt(g.total_paletes),
+        total_caixas: fmt(g.total_caixas),
+      },
+      itens: g.itens.map((i) => ({ codigo: i.cod_produto, descricao: i.descricao, caixas: i.qtde_skus, paletes: i.qtde_pallets })),
+      filename: `ordem_coleta_${g.numero_pedido}.pdf`,
+    })
+  }
 
   function exportarSugestao() {
     const header = ['Urgência', 'CD', 'Fábrica', 'SKU', 'Produto', 'Demanda', 'Demanda mês', 'Embalagem', 'Curva',
@@ -338,16 +503,21 @@ export default function AgenteMarcacao() {
     baixarPlanilha(`sugestao_puxada_${dataRef ?? ''}`, [header, ...rows], 'Sugestão de Puxada')
   }
 
-  function exportarCarros() {
-    const header = ['Carro', 'Fábrica', 'CD', 'Ocupação %', 'Total Carro (pl)', 'Urgência', 'SKU', 'Produto', 'Paletes no Carro']
+  function exportarCarrosPedidos() {
+    const header = ['Nº Pedido', 'Data', 'Fábrica (destino)', 'CD (origem)', 'Placa', 'Motorista', 'Horário Agend.',
+      'Total Paletes', 'Total Caixas', 'Cód. Produto', 'Descrição', 'Qtd (cx)', 'Qtd Paletes']
     const rows = []
-    for (const c of carros) {
-      for (const s of c.itens) {
-        rows.push([c.id, c.fabrica || '', nomeCD[c.unidade_id] || '', Math.round(c.ocupacao * 100),
-          c.total, s.urgencia, s.sku, s.descricao, s.pal_no_carro])
+    for (const g of carrosPedidos) {
+      const a = agend[g.numero_pedido] || {}
+      const mot = motoristas.find((m) => m.id === a.motorista_id)
+      const placa = (a.placa_cavalo ?? g.placa) || ''
+      for (const it of g.itens) {
+        rows.push([g.numero_pedido, dtBR(g.data_puxada), g.fabrica || '', g.revenda || '', placa,
+          mot?.nome || '', a.horario_agendamento || '', g.total_paletes, g.total_caixas,
+          it.cod_produto, it.descricao, it.qtde_skus, it.qtde_pallets])
       }
     }
-    baixarPlanilha(`sugestao_carros_${dataRef ?? ''}`, [header, ...rows], 'Carros')
+    baixarPlanilha(`ordens_coleta_${dataColeta || ''}`, [header, ...rows], 'Ordens de Coleta')
   }
 
   // Agrupamento por fábrica (ordenado por total de paletes)
@@ -568,58 +738,110 @@ export default function AgenteMarcacao() {
           <>
             {/* Config */}
             <div className="bg-white rounded-xl border border-cobeb-border p-2 flex flex-wrap items-center gap-3">
+              <select value={dataColeta} onChange={(e) => setDataColeta(e.target.value)}
+                className="border border-cobeb-border rounded-lg px-2.5 py-1 text-xs text-cobeb-text bg-white">
+                {datasCarros.length === 0 && <option value="">—</option>}
+                {datasCarros.map((d) => <option key={d} value={d}>{dtBR(d)}</option>)}
+              </select>
               <select value={unidadeSel} onChange={(e) => setUnidadeSel(e.target.value)}
                 className="border border-cobeb-border rounded-lg px-2.5 py-1 text-xs text-cobeb-text bg-white">
                 <option value="">Todos os CDs</option>
                 {unidades.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
               </select>
-              <label className="flex items-center gap-1.5 text-xs text-slate-600">
-                Capacidade (pal/carro):
-                <input type="number" min="1" value={capacidade} onChange={(e) => setCapacidade(e.target.value)}
-                  className="border border-cobeb-border rounded-lg px-2 py-1 text-xs w-16" />
-              </label>
               <span className="text-xs text-slate-500 ml-auto flex items-center gap-1">
-                <Truck size={13} /> {carros.length} carros · {fmt(carros.reduce((a, c) => a + c.total, 0))} paletes
+                <Truck size={13} /> {carrosPedidos.length} pedidos · {fmt(carrosPedidos.reduce((a, g) => a + g.total_paletes, 0))} paletes
               </span>
-              <button onClick={exportarCarros} disabled={carros.length === 0}
+              <button onClick={() => carregarCarros()} disabled={carrosLoading}
+                className="flex items-center gap-1.5 border border-cobeb-border text-cobeb-navy rounded-lg px-2.5 py-1 text-xs font-semibold hover:bg-[#EBF5FF] disabled:opacity-50">
+                <RefreshCw size={13} className={carrosLoading ? 'animate-spin' : ''} /> Atualizar
+              </button>
+              <button onClick={exportarCarrosPedidos} disabled={carrosPedidos.length === 0}
                 className="flex items-center gap-1.5 border border-cobeb-border text-cobeb-navy rounded-lg px-2.5 py-1 text-xs font-semibold hover:bg-[#EBF5FF] disabled:opacity-50">
                 <Download size={13} /> Exportar .xls
               </button>
             </div>
 
-            {loading ? (
+            {carrosErro && (
+              <div className="bg-red-50 border border-red-200 rounded-xl p-3 text-sm text-red-700 flex items-center gap-2">
+                <AlertCircle size={15} /> {carrosErro}
+              </div>
+            )}
+
+            {carrosLoading ? (
               <div className="flex justify-center py-16"><div className="w-8 h-8 border-2 border-cobeb-navy border-t-transparent rounded-full animate-spin" /></div>
-            ) : carros.length === 0 ? (
+            ) : carrosPedidos.length === 0 ? (
               <div className="bg-white rounded-2xl border border-cobeb-border p-8 text-center text-slate-500 text-sm">
-                Nenhum palete a marcar (ou sem alocação de fábrica). Importe a Alocação e confira a Sugestão de Puxada.
+                Nenhum pedido para esta data/CD. Importe os pedidos na guia Pedidos.
               </div>
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                {carros.map((c) => {
-                  const pct = Math.round(c.ocupacao * 100)
-                  const cor = c.ocupacao >= 0.95 ? '#10b981' : c.ocupacao >= 0.7 ? '#3b82f6' : '#f59e0b'
+                {carrosPedidos.map((g) => {
+                  const a = agend[g.numero_pedido] || {}
+                  const placaVal = a.placa_cavalo ?? g.placa ?? ''
+                  const opcoes = islotesDoGrupo(g)
                   return (
-                    <div key={c.id} className="bg-white rounded-2xl border border-cobeb-border overflow-hidden">
+                    <div key={g.numero_pedido} className="bg-white rounded-2xl border border-cobeb-border overflow-hidden">
                       <div className="bg-cobeb-navy/5 px-3 py-2 border-b border-cobeb-navy/10">
                         <div className="flex items-center justify-between">
-                          <p className="text-sm font-bold text-cobeb-navy flex items-center gap-1.5"><Truck size={15} /> Carro {c.id}</p>
-                          <span className="text-xs text-slate-500 truncate ml-2">{(c.fabrica || '—')} → {nomeCD[c.unidade_id] || '—'}</span>
+                          <p className="text-sm font-bold text-cobeb-navy flex items-center gap-1.5"><Truck size={15} /> Pedido {g.numero_pedido}</p>
+                          <span className="text-xs text-slate-500 truncate ml-2">{(g.fabrica || '—')} → {g.revenda || nomeCD[g.unidade_id] || '—'}</span>
                         </div>
-                        <div className="mt-1.5 flex items-center gap-2">
-                          <div className="flex-1 h-2 bg-slate-200 rounded-full overflow-hidden">
-                            <div className="h-full rounded-full" style={{ width: `${Math.min(100, pct)}%`, background: cor }} />
-                          </div>
-                          <span className="text-xs font-semibold text-cobeb-navy whitespace-nowrap">{fmt(c.total)}/{Number(capacidade) || 28} pl · {pct}%</span>
+                        <p className="text-[11px] text-slate-500 mt-0.5">{dtBR(g.data_puxada)} · {fmt(g.total_paletes)} paletes · {fmt(g.total_caixas)} cx</p>
+                      </div>
+
+                      {/* Agendamento */}
+                      <div className="px-3 py-2.5 grid grid-cols-2 gap-2 border-b border-slate-100">
+                        <label className="text-[11px] text-slate-500">Placa (cavalo)
+                          <input type="text" value={placaVal}
+                            onChange={(e) => setAgendField(g.numero_pedido, 'placa_cavalo', e.target.value.toUpperCase())}
+                            placeholder="ABC1D23"
+                            className="mt-0.5 w-full border border-cobeb-border rounded-lg px-2 py-1 text-xs uppercase" />
+                        </label>
+                        <label className="text-[11px] text-slate-500">Placa carreta
+                          <input type="text" value={a.placa_carreta ?? ''}
+                            onChange={(e) => setAgendField(g.numero_pedido, 'placa_carreta', e.target.value.toUpperCase())}
+                            placeholder="XYZ4E56"
+                            className="mt-0.5 w-full border border-cobeb-border rounded-lg px-2 py-1 text-xs uppercase" />
+                        </label>
+                        <label className="text-[11px] text-slate-500">Motorista
+                          <select value={a.motorista_id ?? ''}
+                            onChange={(e) => setAgendField(g.numero_pedido, 'motorista_id', e.target.value)}
+                            className="mt-0.5 w-full border border-cobeb-border rounded-lg px-2 py-1 text-xs bg-white">
+                            <option value="">— selecionar —</option>
+                            {motoristas.map((m) => <option key={m.id} value={m.id}>{m.nome}</option>)}
+                          </select>
+                        </label>
+                        <label className="text-[11px] text-slate-500">Horário (islote)
+                          <select value={a.horario_agendamento ?? ''}
+                            onChange={(e) => setAgendField(g.numero_pedido, 'horario_agendamento', e.target.value)}
+                            className="mt-0.5 w-full border border-cobeb-border rounded-lg px-2 py-1 text-xs bg-white">
+                            <option value="">— selecionar —</option>
+                            {opcoes.map((h) => <option key={h} value={h}>{h}</option>)}
+                          </select>
+                        </label>
+                        <div className="col-span-2 flex items-center gap-2 mt-0.5">
+                          <button onClick={() => salvarAgendamento(g.numero_pedido, g.placa)} disabled={salvandoAg === g.numero_pedido}
+                            className="flex items-center gap-1.5 bg-cobeb-navy hover:bg-cobeb-blue disabled:opacity-40 text-white rounded-lg px-3 py-1.5 text-xs font-semibold">
+                            {salvandoAg === g.numero_pedido
+                              ? <div className="w-3.5 h-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin" />
+                              : <CheckCircle2 size={13} />}
+                            Salvar
+                          </button>
+                          <button onClick={() => baixarOrdemColeta(g)}
+                            className="flex items-center gap-1.5 border border-cobeb-border text-cobeb-navy rounded-lg px-3 py-1.5 text-xs font-semibold hover:bg-[#EBF5FF] ml-auto">
+                            <FileText size={13} /> Ordem de Coleta (PDF)
+                          </button>
                         </div>
                       </div>
+
                       <table className="w-full text-xs">
                         <tbody>
-                          {c.itens.map((s, i) => (
-                            <tr key={`${s.sku}-${i}`} className="border-b border-slate-50">
-                              <td className="px-3 py-1"><span className={`inline-block text-[9px] font-bold px-1.5 py-0.5 rounded-full border ${URG[s.urgencia]?.cls ?? ''}`}>{s.urgencia}</span></td>
-                              <td className="px-2 py-1 font-mono text-slate-500 whitespace-nowrap">{s.sku}</td>
-                              <td className="px-2 py-1 text-cobeb-text">{s.descricao}{s.cesta_foco && <span className="ml-1 text-[9px] font-bold text-orange-600">★</span>}</td>
-                              <td className="px-3 py-1 text-right font-bold text-cobeb-navy whitespace-nowrap">{fmt(s.pal_no_carro)} pl</td>
+                          {g.itens.map((it, i) => (
+                            <tr key={`${it.cod_produto}-${i}`} className="border-b border-slate-50">
+                              <td className="px-3 py-1 font-mono text-slate-500 whitespace-nowrap">{it.cod_produto}</td>
+                              <td className="px-2 py-1 text-cobeb-text">{it.descricao}</td>
+                              <td className="px-2 py-1 text-right tabular-nums text-slate-500 whitespace-nowrap">{fmt(it.qtde_skus)} cx</td>
+                              <td className="px-3 py-1 text-right font-bold text-cobeb-navy whitespace-nowrap">{fmt(it.qtde_pallets)} pl</td>
                             </tr>
                           ))}
                         </tbody>

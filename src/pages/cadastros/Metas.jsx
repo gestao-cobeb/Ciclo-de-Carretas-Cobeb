@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Target, RotateCcw, Plus, ToggleLeft, ToggleRight, ChevronLeft, ChevronRight, BarChart3, Beer, Trash2, AlertTriangle } from 'lucide-react'
+import { Target, RotateCcw, Plus, ToggleLeft, ToggleRight, ChevronLeft, ChevronRight, BarChart3, Beer, Trash2, AlertTriangle, Clock } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
 
@@ -871,6 +871,75 @@ function ChoppLitros() {
   )
 }
 
+// Islotes de agendamento por fábrica (consumido pela aba Carros do Agente de
+// Marcação). Cadastro resumido: por fábrica, o intervalo do islote (1h ou 2h).
+// Os horários em si são gerados no card a partir desse intervalo.
+function FabricaIslotes() {
+  const { profile } = useAuth()
+  const [fabricas, setFabricas] = useState([])
+  const [config, setConfig]     = useState({})   // unidade_id -> intervalo_min
+  const [loading, setLoading]   = useState(true)
+  const [salvando, setSalvando] = useState(null)
+
+  useEffect(() => { load() }, [])
+
+  async function load() {
+    setLoading(true)
+    const [{ data: fabs }, { data: isl }] = await Promise.all([
+      supabase.from('unidades').select('id, nome').eq('tipo', 'fabrica').eq('ativo', true).order('nome'),
+      supabase.from('fabrica_islotes').select('unidade_id, intervalo_min'),
+    ])
+    setFabricas(fabs ?? [])
+    const m = {}
+    ;(isl ?? []).forEach(r => { m[r.unidade_id] = r.intervalo_min })
+    setConfig(m)
+    setLoading(false)
+  }
+
+  async function mudar(unidade_id, intervalo_min) {
+    setSalvando(unidade_id)
+    setConfig(prev => ({ ...prev, [unidade_id]: intervalo_min }))
+    const { error } = await supabase.from('fabrica_islotes')
+      .upsert({ unidade_id, intervalo_min, atualizado_em: new Date().toISOString(), atualizado_por: profile?.id ?? null },
+        { onConflict: 'unidade_id' })
+    setSalvando(null)
+    if (error) alert('Erro: ' + error.message)
+  }
+
+  return (
+    <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-5">
+      <div className="mb-4">
+        <p className="text-cobeb-text font-semibold text-sm">Islotes de Agendamento</p>
+        <p className="text-slate-500 text-xs mt-0.5">Intervalo do islote de carregamento por fábrica. 1h gera 00:00-01:00 … 23:00-23:59; 2h gera 00:00-02:00 … 22:00-23:59. Usado na aba Carros para escolher o horário de agendamento.</p>
+      </div>
+
+      {loading ? (
+        <div className="flex justify-center py-6">
+          <div className="w-5 h-5 border-2 border-cobeb-navy border-t-transparent rounded-full animate-spin" />
+        </div>
+      ) : fabricas.length === 0 ? (
+        <p className="text-slate-400 text-sm text-center py-4">Nenhuma fábrica cadastrada.</p>
+      ) : (
+        <div className="space-y-2">
+          {fabricas.map(f => (
+            <div key={f.id} className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border border-cobeb-border bg-[#EBF5FF]/50">
+              <span className="text-sm text-cobeb-text flex-1 truncate">{f.nome}</span>
+              <select
+                value={String(config[f.id] ?? 120)}
+                disabled={salvando === f.id}
+                onChange={e => mudar(f.id, Number(e.target.value))}
+                className="text-xs border border-cobeb-border rounded-lg px-2 py-1 focus:outline-none focus:border-cobeb-blue bg-white shrink-0">
+                <option value="60">Islote de 1 hora</option>
+                <option value="120">Islote de 2 horas</option>
+              </select>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function Metas() {
   return (
     <div className="px-5 py-4 max-w-2xl space-y-5">
@@ -904,6 +973,12 @@ export default function Metas() {
         <p className="text-cobeb-text font-semibold text-sm">Furo de Pedido</p>
       </div>
       <MotivosFuro />
+
+      <div className="flex items-center gap-2 mt-6 mb-1">
+        <Clock size={15} className="text-cobeb-navy" />
+        <p className="text-cobeb-text font-semibold text-sm">Agendamento de Carregamento</p>
+      </div>
+      <FabricaIslotes />
     </div>
   )
 }
