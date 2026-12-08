@@ -167,6 +167,8 @@ export default function AgenteMarcacao() {
   const [unidadesFull, setUnidadesFull] = useState([])   // todas unidades c/ endereço/ambev
   const [islotes, setIslotes] = useState({})             // unidade_id(fábrica) -> intervalo_min
   const [motoristas, setMotoristas] = useState([])       // profiles tipo motorista
+  const [cavalos, setCavalos] = useState([])             // placas de cavalo cadastradas
+  const [carretas, setCarretas] = useState([])           // placas de carreta cadastradas
   const [agend, setAgend] = useState({})                 // numero_pedido -> { placa_cavalo, placa_carreta, motorista_id, horario_agendamento }
   const [dataColeta, setDataColeta] = useState('')       // filtro de data da aba Carros
   const [salvandoAg, setSalvandoAg] = useState(null)     // numero_pedido salvando
@@ -349,13 +351,15 @@ export default function AgenteMarcacao() {
   const carregarCarros = useCallback(async () => {
     setCarrosLoading(true); setCarrosErro(null)
     try {
-      const [peds, unis, isl, mots] = await Promise.all([
+      const [peds, unis, isl, mots, cavs, cars] = await Promise.all([
         supabase.from('pedidos')
           .select('numero_pedido, data_puxada, placa, fabrica, codigo_fabrica, revenda, codigo_revenda, unidade_id, cod_produto, descricao, qtde_pallets, qtde_skus, status')
           .order('data_puxada', { ascending: false }).order('numero_pedido'),
         supabase.from('unidades').select('id, nome, codigo, codigo_ambev, tipo, endereco, cidade'),
         supabase.from('fabrica_islotes').select('unidade_id, intervalo_min'),
         supabase.from('profiles').select('id, nome, cpf').eq('perfil', 'motorista').eq('ativo', true).order('nome'),
+        supabase.from('cavalos').select('placa').eq('ativo', true).order('placa'),
+        supabase.from('carretas').select('placa').eq('ativo', true).order('placa'),
       ])
       if (peds.error) throw peds.error
       const lista = (peds.data ?? []).filter((p) => p.status !== 'cancelado')
@@ -363,6 +367,8 @@ export default function AgenteMarcacao() {
       setUnidadesFull(unis.data ?? [])
       const im = {}; (isl.data ?? []).forEach((r) => { im[r.unidade_id] = r.intervalo_min }); setIslotes(im)
       setMotoristas(mots.data ?? [])
+      setCavalos((cavs.data ?? []).map((c) => c.placa).filter(Boolean))
+      setCarretas((cars.data ?? []).map((c) => c.placa).filter(Boolean))
       const nums = [...new Set(lista.map((p) => p.numero_pedido))]
       const ags = nums.length
         ? await fetchInChunks(nums, (chunk) => supabase.from('ordem_coleta_agendamento').select('*').in('numero_pedido', chunk))
@@ -792,16 +798,22 @@ export default function AgenteMarcacao() {
                       {/* Agendamento */}
                       <div className="px-3 py-2.5 grid grid-cols-2 gap-2 border-b border-slate-100">
                         <label className="text-[11px] text-slate-500">Placa (cavalo)
-                          <input type="text" value={placaVal}
-                            onChange={(e) => setAgendField(g.numero_pedido, 'placa_cavalo', e.target.value.toUpperCase())}
-                            placeholder="ABC1D23"
-                            className="mt-0.5 w-full border border-cobeb-border rounded-lg px-2 py-1 text-xs uppercase" />
+                          <select value={placaVal}
+                            onChange={(e) => setAgendField(g.numero_pedido, 'placa_cavalo', e.target.value)}
+                            className="mt-0.5 w-full border border-cobeb-border rounded-lg px-2 py-1 text-xs bg-white">
+                            <option value="">— selecionar —</option>
+                            {placaVal && !cavalos.includes(placaVal) && <option value={placaVal}>{placaVal} (não cadastrado)</option>}
+                            {cavalos.map((p) => <option key={p} value={p}>{p}</option>)}
+                          </select>
                         </label>
                         <label className="text-[11px] text-slate-500">Placa carreta
-                          <input type="text" value={a.placa_carreta ?? ''}
-                            onChange={(e) => setAgendField(g.numero_pedido, 'placa_carreta', e.target.value.toUpperCase())}
-                            placeholder="XYZ4E56"
-                            className="mt-0.5 w-full border border-cobeb-border rounded-lg px-2 py-1 text-xs uppercase" />
+                          <select value={a.placa_carreta ?? ''}
+                            onChange={(e) => setAgendField(g.numero_pedido, 'placa_carreta', e.target.value)}
+                            className="mt-0.5 w-full border border-cobeb-border rounded-lg px-2 py-1 text-xs bg-white">
+                            <option value="">— selecionar —</option>
+                            {a.placa_carreta && !carretas.includes(a.placa_carreta) && <option value={a.placa_carreta}>{a.placa_carreta} (não cadastrado)</option>}
+                            {carretas.map((p) => <option key={p} value={p}>{p}</option>)}
+                          </select>
                         </label>
                         <label className="text-[11px] text-slate-500">Motorista
                           <select value={a.motorista_id ?? ''}
