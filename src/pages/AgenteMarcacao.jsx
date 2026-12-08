@@ -477,14 +477,15 @@ export default function AgenteMarcacao() {
     setAgend((prev) => ({ ...prev, [numero]: { ...payload } }))
   }
 
-  function baixarOrdemColeta(g) {
+  async function baixarOrdemColeta(g) {
     const fab = unidadeByAmbev[String(g.codigo_fabrica)]   // fábrica destino (carrega)
     const cd = unidadeByAmbev[String(g.codigo_revenda)]    // filial/CD de origem
     const a = agend[g.numero_pedido] || {}
     const mot = motoristas.find((m) => m.id === a.motorista_id)
     const placaCav = (a.placa_cavalo ?? g.placa) || ''
     const placaCarr = carretaDoGrupo(g)
-    gerarOrdemColetaPdf({
+    try {
+      await gerarOrdemColetaPdf({
       cabecalho: {
         numero_pedido: g.numero_pedido,
         data: dtBR(g.data_puxada),
@@ -515,7 +516,10 @@ export default function AgenteMarcacao() {
       },
       itens: g.itens.map((i) => ({ codigo: i.cod_produto, descricao: i.descricao, caixas: i.qtde_skus, paletes: i.qtde_pallets })),
       filename: `ordem_coleta_${g.numero_pedido}.pdf`,
-    })
+      })
+    } catch (e) {
+      alert('Erro ao gerar a Ordem de Coleta: ' + (e?.message || e))
+    }
   }
 
   function exportarSugestao() {

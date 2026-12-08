@@ -2,11 +2,11 @@ import { jsPDF } from 'jspdf'
 
 // ── Gerador do PDF "Ordem de Coleta" (um pedido) ──────────────────────────────
 //
-// Espelha a aba ORDEM DE COLETA da planilha de Marcação: blocos de cabeçalho,
-// DESTINO (fábrica onde carrega), ORIGEM (filial/CD), INFORMAÇÕES DO VEÍCULO e a
-// tabela de ITENS DO PEDIDO. Toda entrada é opcional e tratada como texto — data
-// ou campo faltando NUNCA derruba a geração (o pecado desta tela é "falha vira
-// nada aconteceu"; aqui o PDF sai sempre, com o que houver).
+// Espelha a aba ORDEM DE COLETA da planilha de Marcação: logo COBEB + título no
+// topo, resumo do pedido centralizado e blocos (DESTINO / ORIGEM / VEÍCULO /
+// ITENS) em caixas com respiro entre si. Toda entrada é opcional e tratada como
+// texto — data ou campo faltando NUNCA derruba a geração (o pecado desta tela é
+// "falha vira nada aconteceu"; aqui o PDF sai sempre, com o que houver).
 //
 // Campos esperados (todos string/number, tolerante a null):
 //   cabecalho: { numero_pedido, data, placa_cavalo, viagem, filial_origem, fab_destino }
@@ -15,97 +15,155 @@ import { jsPDF } from 'jspdf'
 //   veiculo:   { placa_cavalo, placa_carreta, motorista, cpf, horario, total_paletes, total_caixas }
 //   itens:     [{ codigo, descricao, caixas, paletes }]
 
-const BLUE  = [26, 79, 156]
-const BLACK = [0, 0, 0]
-const WHITE = [255, 255, 255]
-const GRAY  = [90, 90, 90]
-const GRAY_BG = [238, 238, 238]
+const BLUE    = [26, 79, 156]
+const NAVY     = [18, 42, 82]
+const BLACK   = [0, 0, 0]
+const WHITE   = [255, 255, 255]
+const GRAY_TX = [100, 100, 100]
+const GRAY_BG = [243, 246, 250]
+const GRAY_BR = [205, 213, 224]
 
+const LOGO_RATIO = 762 / 177   // proporção do logo-cobeb-v2.png
 const s = (v) => (v === null || v === undefined ? '' : String(v))
 
-export function gerarOrdemColetaPdf({ cabecalho = {}, destino = {}, origem = {}, veiculo = {}, itens = [], filename }) {
+// Carrega o logo como dataURL (para o jsPDF). Falha → null, PDF sai sem logo.
+async function carregarLogoDataUrl() {
+  try {
+    const base = (typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || '/'
+    const resp = await fetch(`${base}logos/logo-cobeb-v2.png`)
+    if (!resp.ok) return null
+    const blob = await resp.blob()
+    return await new Promise((res) => {
+      const r = new FileReader()
+      r.onloadend = () => res(r.result)
+      r.onerror = () => res(null)
+      r.readAsDataURL(blob)
+    })
+  } catch {
+    return null
+  }
+}
+
+export async function gerarOrdemColetaPdf({ cabecalho = {}, destino = {}, origem = {}, veiculo = {}, itens = [], filename }) {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
   const pageW = 210, pageH = 297
-  const mx = 14                 // margem lateral
-  const W = pageW - 2 * mx
-  const labelW = 52             // largura da coluna de rótulo nos pares label:value
-  let y = 16
+  const mx = 20                 // margem lateral (conteúdo mais centralizado)
+  const x0 = mx
+  const W = pageW - 2 * mx      // 170mm
+  const cxPage = pageW / 2
 
-  // Título
-  doc.setFont('helvetica', 'bold'); doc.setFontSize(16); doc.setTextColor(...BLUE)
-  doc.text('ORDEM DE COLETA', pageW / 2, y, { align: 'center' })
-  doc.setFontSize(9); doc.setTextColor(...GRAY)
-  doc.text('COBEB · Ciclo de Carretas', pageW / 2, y + 5, { align: 'center' })
-  y += 11
+  // ── Cabeçalho: logo (topo-esquerdo) + título ao lado ───────────────────────
+  const logo = await carregarLogoDataUrl()
+  const logoW = 46, logoH = logoW / LOGO_RATIO
+  const logoY = 13
+  if (logo) {
+    try { doc.addImage(logo, 'PNG', mx, logoY, logoW, logoH) } catch { /* sem logo */ }
+  }
+  const tx = mx + logoW + 6
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(17); doc.setTextColor(...NAVY)
+  doc.text('ORDEM DE COLETA', tx, logoY + 6)
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(8.5); doc.setTextColor(...GRAY_TX)
+  doc.text('COBEB · Ciclo de Carretas', tx, logoY + 11)
 
-  // Linha de um par rótulo: valor
-  const par = (label, value) => {
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.setTextColor(...BLACK)
-    doc.text(s(label), mx, y)
-    doc.setFont('helvetica', 'normal'); doc.setTextColor(40, 40, 40)
-    const lines = doc.splitTextToSize(s(value), W - labelW)
-    doc.text(lines, mx + labelW, y)
-    y += Math.max(5.2, lines.length * 4.6)
+  let y = logoY + logoH + 5
+  doc.setDrawColor(...BLUE); doc.setLineWidth(0.6)
+  doc.line(mx, y, mx + W, y)
+  y += 7
+
+  // ── Resumo do pedido (centralizado) ────────────────────────────────────────
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(13); doc.setTextColor(...BLACK)
+  doc.text(`PEDIDO Nº ${s(cabecalho.numero_pedido) || '—'}`, cxPage, y, { align: 'center' })
+  y += 5.5
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5); doc.setTextColor(...GRAY_TX)
+  const rota = [s(cabecalho.filial_origem), s(cabecalho.fab_destino)].filter(Boolean).join('  →  ')
+  const resumo = [s(cabecalho.data), rota].filter(Boolean).join('   ·   ')
+  if (resumo) { doc.text(resumo, cxPage, y, { align: 'center' }); y += 6 }
+  else y += 1
+
+  // ── Caixa de seção: título centralizado + pares rótulo/valor centrados ─────
+  // Cada par é desenhado com o rótulo à direita de uma coluna central e o valor
+  // à esquerda da mesma, deixando o conteúdo visualmente centrado na caixa.
+  const secao = (titulo, pares) => {
+    const linhas = pares.filter((p) => s(p[1]) !== '')
+    if (linhas.length === 0) return
+    const titleH = 7
+    const rowH = 6
+    const padT = 2.5, padB = 3
+    const boxH = titleH + padT + linhas.length * rowH + padB
+
+    // quebra de página se não couber
+    if (y + boxH > pageH - 16) { doc.addPage(); y = 16 }
+
+    // barra de título
+    doc.setFillColor(...NAVY); doc.rect(x0, y, W, titleH, 'F')
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(...WHITE)
+    doc.text(s(titulo), cxPage, y + 4.8, { align: 'center' })
+    // corpo
+    const bodyY = y + titleH
+    const bodyH = padT + linhas.length * rowH + padB
+    doc.setDrawColor(...GRAY_BR); doc.setLineWidth(0.3)
+    doc.setFillColor(...WHITE); doc.rect(x0, bodyY, W, bodyH, 'FD')
+
+    const colMid = cxPage          // coluna central onde os ":" se alinham
+    let ry = bodyY + padT + 4
+    for (const [label, value] of linhas) {
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.setTextColor(...NAVY)
+      doc.text(`${s(label)}`, colMid - 2.5, ry, { align: 'right' })
+      doc.setFont('helvetica', 'normal'); doc.setTextColor(40, 40, 40)
+      const val = doc.splitTextToSize(s(value), x0 + W - colMid - 4)
+      doc.text(val[0] || '', colMid + 2.5, ry)
+      ry += rowH
+    }
+    y = bodyY + bodyH + 6        // respiro entre seções
   }
 
-  // Barra de seção
-  const secao = (titulo) => {
-    y += 1.5
-    doc.setFillColor(...BLACK); doc.rect(mx, y - 3.6, W, 5.6, 'F')
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.setTextColor(...WHITE)
-    doc.text(s(titulo), mx + 2, y)
-    y += 4.5
-    doc.setTextColor(...BLACK)
-  }
+  secao('DESTINO (FÁBRICA — CARREGAMENTO)', [
+    ['Fornecedor (código):', destino.fornecedor_codigo],
+    ['Fábrica:', destino.fabrica],
+    ['Endereço:', destino.endereco],
+  ])
 
-  // Cabeçalho do pedido
-  par('Nº do Pedido (Extranet):', cabecalho.numero_pedido)
-  par('Data:', cabecalho.data)
-  par('Placa Cavalo:', cabecalho.placa_cavalo)
-  if (s(cabecalho.viagem)) par('Viagem:', cabecalho.viagem)
-  par('Filial de Origem:', cabecalho.filial_origem)
-  par('Fab. Destino (cód. sistema):', cabecalho.fab_destino)
+  secao('ORIGEM (FILIAL / CD)', [
+    ['Data de Retirada:', origem.data_retirada],
+    ['Cód. Unidade:', origem.cod_unidade],
+    ['Unidade:', origem.unidade],
+    ['Endereço:', origem.endereco],
+    ['Código Puxada:', origem.codigo_puxada],
+  ])
 
-  // DESTINO (fábrica onde carrega)
-  secao('DESTINO')
-  par('Fornecedor (código):', destino.fornecedor_codigo)
-  par('Fábrica:', destino.fabrica)
-  par('Endereço:', destino.endereco)
+  secao('INFORMAÇÕES DO VEÍCULO', [
+    ['Placa Cavalo:', veiculo.placa_cavalo],
+    ['Placa Carreta:', veiculo.placa_carreta],
+    ['Nome Motorista:', veiculo.motorista],
+    ['CPF Motorista:', veiculo.cpf],
+    ['Horário Agendamento:', veiculo.horario],
+    ['Total Paletes:', veiculo.total_paletes],
+    ['Total Caixas:', veiculo.total_caixas],
+  ])
 
-  // ORIGEM (filial / CD)
-  secao('ORIGEM')
-  par('Data de Retirada:', origem.data_retirada)
-  par('Cód. Unidade:', origem.cod_unidade)
-  par('Unidade:', origem.unidade)
-  par('Endereço:', origem.endereco)
-  if (s(origem.codigo_puxada)) par('Código Puxada (estimado):', origem.codigo_puxada)
+  // ── ITENS DO PEDIDO (tabela) ───────────────────────────────────────────────
+  const titleH = 7
+  if (y + titleH + 14 > pageH - 16) { doc.addPage(); y = 16 }
+  doc.setFillColor(...NAVY); doc.rect(x0, y, W, titleH, 'F')
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(...WHITE)
+  doc.text('ITENS DO PEDIDO', cxPage, y + 4.8, { align: 'center' })
+  y += titleH
 
-  // VEÍCULO
-  secao('INFORMAÇÕES DO VEÍCULO')
-  par('Placa Cavalo:', veiculo.placa_cavalo)
-  par('Placa Carreta:', veiculo.placa_carreta)
-  par('Nome Motorista:', veiculo.motorista)
-  par('CPF Motorista:', veiculo.cpf)
-  par('Horário Agendamento:', veiculo.horario)
-  par('Total Paletes do Pedido:', veiculo.total_paletes)
-  par('Total Caixas (Qtd):', veiculo.total_caixas)
-
-  // ITENS DO PEDIDO (tabela)
-  secao('ITENS DO PEDIDO')
   const cols = [
-    { k: 'codigo',    label: 'Cód. Produto', w: 24, align: 'left' },
-    { k: 'descricao', label: 'Descrição',    w: W - 24 - 22 - 24, align: 'left' },
-    { k: 'caixas',    label: 'Qtd. (cx)',    w: 22, align: 'right' },
-    { k: 'paletes',   label: 'Qtd. Paletes', w: 24, align: 'right' },
+    { k: 'codigo',    label: 'Cód. Produto', w: 26, align: 'left' },
+    { k: 'descricao', label: 'Descrição',    w: W - 26 - 24 - 26, align: 'left' },
+    { k: 'caixas',    label: 'Qtd. (cx)',    w: 24, align: 'right' },
+    { k: 'paletes',   label: 'Qtd. Paletes', w: 26, align: 'right' },
   ]
-  const rowH = 5
+  const rowH = 5.4
   const headerRow = () => {
-    doc.setFillColor(...GRAY_BG); doc.rect(mx, y - 3.4, W, rowH, 'F')
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(7.5); doc.setTextColor(...BLACK)
-    let cx = mx
+    doc.setDrawColor(...GRAY_BR); doc.setLineWidth(0.3)
+    doc.setFillColor(...GRAY_BG); doc.rect(x0, y, W, rowH, 'FD')
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(7.5); doc.setTextColor(...NAVY)
+    let cx = x0
     for (const c of cols) {
-      const tx = c.align === 'right' ? cx + c.w - 1.5 : cx + 1.5
-      doc.text(c.label, tx, y, { align: c.align })
+      const txx = c.align === 'right' ? cx + c.w - 2 : cx + 2
+      doc.text(c.label, txx, y + 3.7, { align: c.align })
       cx += c.w
     }
     y += rowH
@@ -113,23 +171,24 @@ export function gerarOrdemColetaPdf({ cabecalho = {}, destino = {}, origem = {},
   headerRow()
   doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5)
   for (const it of itens) {
-    // quebra de página
-    if (y > pageH - 18) {
+    if (y > pageH - 16) {
       doc.addPage(); y = 16; headerRow(); doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5)
     }
-    let cx = mx
-    const desc = doc.splitTextToSize(s(it.descricao), cols[1].w - 3)[0] || ''
+    let cx = x0
+    const desc = doc.splitTextToSize(s(it.descricao), cols[1].w - 4)[0] || ''
     const vals = { codigo: s(it.codigo), descricao: desc, caixas: s(it.caixas), paletes: s(it.paletes) }
     for (const c of cols) {
-      const tx = c.align === 'right' ? cx + c.w - 1.5 : cx + 1.5
-      doc.setTextColor(30, 30, 30)
-      doc.text(vals[c.k], tx, y, { align: c.align })
+      const txx = c.align === 'right' ? cx + c.w - 2 : cx + 2
+      doc.setTextColor(35, 35, 35)
+      doc.text(vals[c.k], txx, y + 3.6, { align: c.align })
       cx += c.w
     }
-    doc.setDrawColor(225, 225, 225); doc.setLineWidth(0.1)
-    doc.line(mx, y + 1.4, mx + W, y + 1.4)
+    doc.setDrawColor(230, 234, 240); doc.setLineWidth(0.1)
+    doc.line(x0, y + rowH, x0 + W, y + rowH)
     y += rowH
   }
+  // moldura externa da tabela
+  doc.setDrawColor(...GRAY_BR); doc.setLineWidth(0.3)
 
   doc.save(filename || 'ordem_de_coleta.pdf')
   return doc
