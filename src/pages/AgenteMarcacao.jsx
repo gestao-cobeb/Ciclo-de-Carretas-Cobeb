@@ -168,7 +168,6 @@ export default function AgenteMarcacao() {
   const [islotes, setIslotes] = useState({})             // unidade_id(fábrica) -> intervalo_min
   const [motoristas, setMotoristas] = useState([])       // profiles tipo motorista
   const [cavalos, setCavalos] = useState([])             // placas de cavalo cadastradas
-  const [carretas, setCarretas] = useState([])           // placas de carreta cadastradas
   const [cavaloCarreta, setCavaloCarreta] = useState({}) // placa cavalo -> placa carreta vinculada
   const [agend, setAgend] = useState({})                 // numero_pedido -> { placa_cavalo, placa_carreta, motorista_id, horario_agendamento }
   const [dataColeta, setDataColeta] = useState('')       // filtro de data da aba Carros
@@ -371,7 +370,6 @@ export default function AgenteMarcacao() {
       const carretasList = cars.data ?? []
       const cavalosList = cavs.data ?? []
       setCavalos(cavalosList.map((c) => c.placa).filter(Boolean))
-      setCarretas(carretasList.map((c) => c.placa).filter(Boolean))
       // mapa placa do cavalo → placa da carreta vinculada (auto-preenchimento)
       const carretaPlacaById = Object.fromEntries(carretasList.map((c) => [c.id, c.placa]))
       const cc = {}
@@ -436,15 +434,13 @@ export default function AgenteMarcacao() {
     setAgend((prev) => ({ ...prev, [numero]: { ...(prev[numero] || {}), [field]: value } }))
   }
 
-  // Ao escolher o cavalo, puxa a carreta vinculada no cadastro (se houver).
+  // Ao escolher o cavalo, puxa a carreta vinculada no cadastro (sempre pelo
+  // vínculo: se o cavalo não tem carreta, limpa a anterior em vez de deixar velha).
   function selecionarCavalo(numero, placa) {
-    setAgend((prev) => {
-      const cur = prev[numero] || {}
-      const next = { ...cur, placa_cavalo: placa }
-      const linked = cavaloCarreta[placa]
-      if (linked) next.placa_carreta = linked
-      return { ...prev, [numero]: next }
-    })
+    setAgend((prev) => ({
+      ...prev,
+      [numero]: { ...(prev[numero] || {}), placa_cavalo: placa, placa_carreta: cavaloCarreta[placa] ?? '' },
+    }))
   }
 
   // Carreta efetiva do pedido: a escolhida manualmente, senão a vinculada ao
@@ -836,14 +832,10 @@ export default function AgenteMarcacao() {
                             {cavalos.map((p) => <option key={p} value={p}>{p}</option>)}
                           </select>
                         </label>
-                        <label className="text-[11px] text-slate-500">Placa carreta
-                          <select value={carretaVal}
-                            onChange={(e) => setAgendField(g.numero_pedido, 'placa_carreta', e.target.value)}
-                            className="mt-0.5 w-full border border-cobeb-border rounded-lg px-2 py-1 text-xs bg-white">
-                            <option value="">— selecionar —</option>
-                            {carretaVal && !carretas.includes(carretaVal) && <option value={carretaVal}>{carretaVal} (não cadastrado)</option>}
-                            {carretas.map((p) => <option key={p} value={p}>{p}</option>)}
-                          </select>
+                        <label className="text-[11px] text-slate-500">Placa carreta <span className="text-slate-400">(do cavalo)</span>
+                          <div className="mt-0.5 w-full border border-cobeb-border rounded-lg px-2 py-1 text-xs bg-slate-50 text-cobeb-text font-mono min-h-[1.65rem] flex items-center">
+                            {carretaVal || <span className="text-slate-400 font-sans not-italic">— vincule a carreta no cadastro do cavalo —</span>}
+                          </div>
                         </label>
                         <label className="text-[11px] text-slate-500">Motorista
                           <select value={a.motorista_id ?? ''}
