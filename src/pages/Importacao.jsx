@@ -441,6 +441,8 @@ export default function Importacao() {
         linha_marca:        String(r[5] ?? '').trim() || null,
         embalagem:          String(r[6] ?? '').trim() || null,
         marca:              String(r[7] ?? '').trim() || null,
+        vasilhame:          textoIdCelula(c[8]) || null,
+        garrafeira:         textoIdCelula(c[9]) || null,
         peso_bruto:         numeroCelula(c[12]) || null,
         fator:              numeroCelula(c[13]) || null,
         grupo:              String(r[17] ?? '').trim() || null,
@@ -867,7 +869,7 @@ export default function Importacao() {
     try {
       const { data, error } = await supabase
         .from('produtos_catalogo')
-        .select('codigo, descricao, tipo_marca, linha_marca, embalagem, marca, peso_bruto, fator, grupo, ean, caixas_pallet, nr_fator_conversao, codigo_sap, ncm, subtipo')
+        .select('codigo, descricao, tipo_marca, linha_marca, embalagem, marca, vasilhame, garrafeira, peso_bruto, fator, grupo, ean, caixas_pallet, nr_fator_conversao, codigo_sap, ncm, subtipo')
         .eq('arquivo_origem', base.arquivo_origem)
         .order('codigo')
       if (error || !data?.length) return
@@ -880,6 +882,8 @@ export default function Importacao() {
         row[5]  = p.linha_marca ?? ''
         row[6]  = p.embalagem ?? ''
         row[7]  = p.marca ?? ''
+        row[8]  = p.vasilhame ?? ''
+        row[9]  = p.garrafeira ?? ''
         row[12] = p.peso_bruto ?? ''
         row[13] = p.fator ?? ''
         row[17] = p.grupo ?? ''
