@@ -169,6 +169,7 @@ export default function AgenteMarcacao() {
   const [motoristas, setMotoristas] = useState([])       // profiles tipo motorista
   const [cavalos, setCavalos] = useState([])             // placas de cavalo cadastradas
   const [carretas, setCarretas] = useState([])           // placas de carreta cadastradas
+  const [cavaloCarreta, setCavaloCarreta] = useState({}) // placa cavalo -> placa carreta vinculada
   const [agend, setAgend] = useState({})                 // numero_pedido -> { placa_cavalo, placa_carreta, motorista_id, horario_agendamento }
   const [dataColeta, setDataColeta] = useState('')       // filtro de data da aba Carros
   const [salvandoAg, setSalvandoAg] = useState(null)     // numero_pedido salvando
@@ -358,8 +359,8 @@ export default function AgenteMarcacao() {
         supabase.from('unidades').select('id, nome, codigo, codigo_ambev, tipo, endereco, cidade'),
         supabase.from('fabrica_islotes').select('unidade_id, intervalo_min'),
         supabase.from('profiles').select('id, nome, cpf').eq('perfil', 'motorista').eq('ativo', true).order('nome'),
-        supabase.from('cavalos').select('placa').eq('ativo', true).order('placa'),
-        supabase.from('carretas').select('placa').eq('ativo', true).order('placa'),
+        supabase.from('cavalos').select('placa, carreta_id').eq('ativo', true).order('placa'),
+        supabase.from('carretas').select('id, placa').eq('ativo', true).order('placa'),
       ])
       if (peds.error) throw peds.error
       const lista = (peds.data ?? []).filter((p) => p.status !== 'cancelado')
@@ -367,8 +368,15 @@ export default function AgenteMarcacao() {
       setUnidadesFull(unis.data ?? [])
       const im = {}; (isl.data ?? []).forEach((r) => { im[r.unidade_id] = r.intervalo_min }); setIslotes(im)
       setMotoristas(mots.data ?? [])
-      setCavalos((cavs.data ?? []).map((c) => c.placa).filter(Boolean))
-      setCarretas((cars.data ?? []).map((c) => c.placa).filter(Boolean))
+      const carretasList = cars.data ?? []
+      const cavalosList = cavs.data ?? []
+      setCavalos(cavalosList.map((c) => c.placa).filter(Boolean))
+      setCarretas(carretasList.map((c) => c.placa).filter(Boolean))
+      // mapa placa do cavalo → placa da carreta vinculada (auto-preenchimento)
+      const carretaPlacaById = Object.fromEntries(carretasList.map((c) => [c.id, c.placa]))
+      const cc = {}
+      cavalosList.forEach((c) => { if (c.placa && c.carreta_id && carretaPlacaById[c.carreta_id]) cc[c.placa] = carretaPlacaById[c.carreta_id] })
+      setCavaloCarreta(cc)
       const nums = [...new Set(lista.map((p) => p.numero_pedido))]
       const ags = nums.length
         ? await fetchInChunks(nums, (chunk) => supabase.from('ordem_coleta_agendamento').select('*').in('numero_pedido', chunk))
@@ -428,19 +436,39 @@ export default function AgenteMarcacao() {
     setAgend((prev) => ({ ...prev, [numero]: { ...(prev[numero] || {}), [field]: value } }))
   }
 
+  // Ao escolher o cavalo, puxa a carreta vinculada no cadastro (se houver).
+  function selecionarCavalo(numero, placa) {
+    setAgend((prev) => {
+      const cur = prev[numero] || {}
+      const next = { ...cur, placa_cavalo: placa }
+      const linked = cavaloCarreta[placa]
+      if (linked) next.placa_carreta = linked
+      return { ...prev, [numero]: next }
+    })
+  }
+
+  // Carreta efetiva do pedido: a escolhida manualmente, senão a vinculada ao
+  // cavalo selecionado (ou à placa que já veio no pedido).
+  function carretaDoGrupo(g) {
+    const a = agend[g.numero_pedido] || {}
+    const placaCav = (a.placa_cavalo ?? g.placa) || ''
+    return a.placa_carreta ?? cavaloCarreta[placaCav] ?? ''
+  }
+
   function islotesDoGrupo(g) {
     const fab = unidadeByAmbev[String(g.codigo_fabrica)]
     const intervalo = (fab && islotes[fab.id]) || 120
     return gerarIslotes(intervalo)
   }
 
-  async function salvarAgendamento(numero, placaDefault) {
+  async function salvarAgendamento(g) {
+    const numero = g.numero_pedido
     setSalvandoAg(numero)
     const a = agend[numero] || {}
     const payload = {
       numero_pedido: numero,
-      placa_cavalo: (a.placa_cavalo ?? placaDefault) || null,
-      placa_carreta: a.placa_carreta || null,
+      placa_cavalo: (a.placa_cavalo ?? g.placa) || null,
+      placa_carreta: carretaDoGrupo(g) || null,
       motorista_id: a.motorista_id || null,
       horario_agendamento: a.horario_agendamento || null,
       atualizado_em: new Date().toISOString(),
@@ -459,6 +487,7 @@ export default function AgenteMarcacao() {
     const a = agend[g.numero_pedido] || {}
     const mot = motoristas.find((m) => m.id === a.motorista_id)
     const placaCav = (a.placa_cavalo ?? g.placa) || ''
+    const placaCarr = carretaDoGrupo(g)
     gerarOrdemColetaPdf({
       cabecalho: {
         numero_pedido: g.numero_pedido,
@@ -481,7 +510,7 @@ export default function AgenteMarcacao() {
       },
       veiculo: {
         placa_cavalo: placaCav,
-        placa_carreta: a.placa_carreta || '',
+        placa_carreta: placaCarr || '',
         motorista: mot?.nome || '',
         cpf: mot?.cpf || '',
         horario: a.horario_agendamento || '',
@@ -784,6 +813,7 @@ export default function AgenteMarcacao() {
                 {carrosPedidos.map((g) => {
                   const a = agend[g.numero_pedido] || {}
                   const placaVal = a.placa_cavalo ?? g.placa ?? ''
+                  const carretaVal = carretaDoGrupo(g)
                   const opcoes = islotesDoGrupo(g)
                   return (
                     <div key={g.numero_pedido} className="bg-white rounded-2xl border border-cobeb-border overflow-hidden">
@@ -799,7 +829,7 @@ export default function AgenteMarcacao() {
                       <div className="px-3 py-2.5 grid grid-cols-2 gap-2 border-b border-slate-100">
                         <label className="text-[11px] text-slate-500">Placa (cavalo)
                           <select value={placaVal}
-                            onChange={(e) => setAgendField(g.numero_pedido, 'placa_cavalo', e.target.value)}
+                            onChange={(e) => selecionarCavalo(g.numero_pedido, e.target.value)}
                             className="mt-0.5 w-full border border-cobeb-border rounded-lg px-2 py-1 text-xs bg-white">
                             <option value="">— selecionar —</option>
                             {placaVal && !cavalos.includes(placaVal) && <option value={placaVal}>{placaVal} (não cadastrado)</option>}
@@ -807,11 +837,11 @@ export default function AgenteMarcacao() {
                           </select>
                         </label>
                         <label className="text-[11px] text-slate-500">Placa carreta
-                          <select value={a.placa_carreta ?? ''}
+                          <select value={carretaVal}
                             onChange={(e) => setAgendField(g.numero_pedido, 'placa_carreta', e.target.value)}
                             className="mt-0.5 w-full border border-cobeb-border rounded-lg px-2 py-1 text-xs bg-white">
                             <option value="">— selecionar —</option>
-                            {a.placa_carreta && !carretas.includes(a.placa_carreta) && <option value={a.placa_carreta}>{a.placa_carreta} (não cadastrado)</option>}
+                            {carretaVal && !carretas.includes(carretaVal) && <option value={carretaVal}>{carretaVal} (não cadastrado)</option>}
                             {carretas.map((p) => <option key={p} value={p}>{p}</option>)}
                           </select>
                         </label>
@@ -832,7 +862,7 @@ export default function AgenteMarcacao() {
                           </select>
                         </label>
                         <div className="col-span-2 flex items-center gap-2 mt-0.5">
-                          <button onClick={() => salvarAgendamento(g.numero_pedido, g.placa)} disabled={salvandoAg === g.numero_pedido}
+                          <button onClick={() => salvarAgendamento(g)} disabled={salvandoAg === g.numero_pedido}
                             className="flex items-center gap-1.5 bg-cobeb-navy hover:bg-cobeb-blue disabled:opacity-40 text-white rounded-lg px-3 py-1.5 text-xs font-semibold">
                             {salvandoAg === g.numero_pedido
                               ? <div className="w-3.5 h-3.5 border-2 border-white/40 border-t-white rounded-full animate-spin" />
