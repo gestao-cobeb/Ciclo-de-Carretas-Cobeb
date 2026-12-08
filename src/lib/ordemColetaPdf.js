@@ -26,19 +26,33 @@ const GRAY_BR = [205, 213, 224]
 const LOGO_RATIO = 762 / 177   // proporção do logo-cobeb-v2.png
 const s = (v) => (v === null || v === undefined ? '' : String(v))
 
-// Carrega o logo como dataURL (para o jsPDF). Falha → null, PDF sai sem logo.
+// Carrega o logo e o devolve PINTADO DE PRETO (dataURL), para o jsPDF. O logo
+// padrão (logo-cobeb-v2) é branco/transparente — feito para o cabeçalho azul —
+// e sumiria no PDF branco. Aqui todos os pixels opacos viram preto, preservando
+// a transparência. Falha (ou fora do browser) → null, e o PDF sai sem logo.
 async function carregarLogoDataUrl() {
   try {
+    if (typeof document === 'undefined' || typeof Image === 'undefined') return null
     const base = (typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || '/'
-    const resp = await fetch(`${base}logos/logo-cobeb-v2.png`)
-    if (!resp.ok) return null
-    const blob = await resp.blob()
-    return await new Promise((res) => {
-      const r = new FileReader()
-      r.onloadend = () => res(r.result)
-      r.onerror = () => res(null)
-      r.readAsDataURL(blob)
+    const img = await new Promise((res, rej) => {
+      const im = new Image()
+      im.crossOrigin = 'anonymous'
+      im.onload = () => res(im)
+      im.onerror = rej
+      im.src = `${base}logos/logo-cobeb-v2.png`
     })
+    const canvas = document.createElement('canvas')
+    canvas.width = img.naturalWidth || 762
+    canvas.height = img.naturalHeight || 177
+    const ctx = canvas.getContext('2d')
+    ctx.drawImage(img, 0, 0)
+    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height)
+    const px = imageData.data
+    for (let i = 0; i < px.length; i += 4) {
+      if (px[i + 3] > 0) { px[i] = 0; px[i + 1] = 0; px[i + 2] = 0 }  // mantém alpha, pinta de preto
+    }
+    ctx.putImageData(imageData, 0, 0)
+    return canvas.toDataURL('image/png')
   } catch {
     return null
   }
