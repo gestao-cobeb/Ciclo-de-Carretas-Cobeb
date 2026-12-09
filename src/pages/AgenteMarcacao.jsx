@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback, Fragment } from 'react'
 import {
-  PackageSearch, LogOut, LayoutGrid, RefreshCw, AlertCircle, Target, CheckCircle2, CalendarRange, Plus, Trash2, Truck, Download, DownloadCloud, FileText,
+  PackageSearch, LogOut, LayoutGrid, RefreshCw, AlertCircle, Target, CheckCircle2, CalendarRange, Truck, Download, DownloadCloud, FileText,
 } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import { useNavigate } from 'react-router-dom'
@@ -98,11 +98,6 @@ const URG = {
 }
 const ACIONAVEIS = new Set(['CRÍTICO', 'ALTO', 'MÉDIO', 'SAZ.ALTA'])
 
-const TEND = {
-  bloqueio: { label: 'Bloqueio (fora do plano)', cls: 'bg-red-100 text-red-700 border-red-200' },
-  alta: { label: 'Alta (alvo = máximo)', cls: 'bg-emerald-100 text-emerald-700 border-emerald-200' },
-  queda: { label: 'Queda (alvo = objetivo)', cls: 'bg-amber-100 text-amber-700 border-amber-200' },
-}
 const dtBR = (d) => (d ? String(d).slice(0, 10).split('-').reverse().join('/') : '—')
 
 // Gera e baixa uma planilha (.xls; fallback .xlsx) a partir de array-de-arrays.
@@ -179,13 +174,6 @@ export default function AgenteMarcacao() {
   const [valLoading, setValLoading] = useState(false)
   const [valErro, setValErro] = useState(null)
   const [resultados, setResultados] = useState([])
-  // Sazonalidade
-  const sazVazio = { unidade_id: '', sku: '', descricao: '', tendencia: 'bloqueio', data_inicio: '', data_fim: '', observacao: '' }
-  const [sazList, setSazList] = useState([])
-  const [sazLoading, setSazLoading] = useState(false)
-  const [sazErro, setSazErro] = useState(null)
-  const [sazForm, setSazForm] = useState(sazVazio)
-  const [sazSalvando, setSazSalvando] = useState(false)
 
   const nomeCD = useMemo(() => {
     const m = {}
@@ -267,54 +255,6 @@ export default function AgenteMarcacao() {
     () => (statusFiltro ? resultados.filter((r) => statusBucket(r.status) === statusFiltro) : resultados),
     [resultados, statusFiltro],
   )
-
-  // ── Sazonalidade ────────────────────────────────────────────────────────
-  const carregarSaz = useCallback(async () => {
-    setSazLoading(true); setSazErro(null)
-    const { data, error } = await supabase.from('marc_sazonalidade')
-      .select('id, unidade_id, revenda, sku, descricao, tendencia, data_inicio, data_fim, observacao')
-      .order('created_at', { ascending: false })
-    if (error) setSazErro(error.message)
-    setSazList(data ?? [])
-    setSazLoading(false)
-  }, [])
-
-  useEffect(() => { if (aba === 'sazonalidade') carregarSaz() }, [aba, carregarSaz])
-
-  async function buscarDescricaoSaz(sku) {
-    const cod = String(sku || '').trim()
-    if (!cod) return
-    const { data } = await supabase.from('produtos_catalogo').select('descricao').eq('codigo', cod).maybeSingle()
-    setSazForm((f) => ({ ...f, descricao: data?.descricao ?? '' }))
-  }
-
-  async function salvarSaz() {
-    if (!sazForm.sku.trim() || !sazForm.tendencia) { setSazErro('Informe o código e a tendência.'); return }
-    setSazSalvando(true); setSazErro(null)
-    try {
-      const alvo = sazForm.unidade_id ? [sazForm.unidade_id] : unidades.map((u) => u.id)
-      if (!alvo.length) throw new Error('Nenhum CD disponível.')
-      const base = {
-        sku: sazForm.sku.trim(), descricao: sazForm.descricao || null, tendencia: sazForm.tendencia,
-        data_inicio: sazForm.data_inicio || null, data_fim: sazForm.data_fim || null,
-        observacao: sazForm.observacao || null, criado_por: profile?.id,
-      }
-      const rows = alvo.map((uid) => ({ ...base, unidade_id: uid, revenda: nomeCD[uid] ?? null }))
-      const { error } = await supabase.from('marc_sazonalidade').insert(rows)
-      if (error) throw error
-      setSazForm(sazVazio)
-      await carregarSaz()
-    } catch (e) {
-      setSazErro(e.message || 'Erro ao salvar.')
-    } finally {
-      setSazSalvando(false)
-    }
-  }
-
-  async function excluirSaz(id) {
-    await supabase.from('marc_sazonalidade').delete().eq('id', id)
-    await carregarSaz()
-  }
 
   // Universo após os filtros de CONTEÚDO (demanda, cesta foco, abaixo do mínimo).
   // NÃO aplica a seleção de urgência (os cards são o seletor) nem "mostrar todos".
@@ -598,7 +538,6 @@ export default function AgenteMarcacao() {
             { value: 'sugestao', label: 'Sugestão de Puxada' },
             { value: 'carros', label: 'Carros' },
             { value: 'validar', label: 'Validar Marcação' },
-            { value: 'sazonalidade', label: 'Sazonalidade' },
           ].map(({ value, label }) => (
             <button key={value} onClick={() => setAba(value)}
               className={`flex-1 py-2.5 transition-colors ${aba === value ? 'bg-cobeb-navy text-white' : 'text-slate-500 hover:bg-[#EBF5FF]'}`}>
@@ -982,98 +921,6 @@ export default function AgenteMarcacao() {
                           <td className={`px-2 py-1.5 text-right tabular-nums ${corDias(r.dias_atual, r.min_dias, r.obj_dias, r.max_dias)}`}>{nd(r.dias_atual)}</td>
                           <td className={`px-2 py-1.5 text-right tabular-nums ${corDias(r.dias_apos, r.min_dias, r.obj_dias, r.max_dias)}`}>{nd(r.dias_apos)}</td>
                           <td className="px-2 py-1.5 text-center tabular-nums text-slate-400 whitespace-nowrap">{fmt(r.min_dias)}/{fmt(r.obj_dias)}/{fmt(r.max_dias)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-          </>
-        )}
-        {aba === 'sazonalidade' && (
-          <>
-            {/* Formulário de cadastro */}
-            <div className="bg-white rounded-xl border border-cobeb-border p-3 space-y-2">
-              <p className="text-xs font-semibold text-cobeb-text">Cadastrar sazonalidade</p>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <select value={sazForm.unidade_id} onChange={(e) => setSazForm((f) => ({ ...f, unidade_id: e.target.value }))}
-                  className="border border-cobeb-border rounded-lg px-2 py-1 text-xs bg-white">
-                  <option value="">Todos os CDs</option>
-                  {unidades.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
-                </select>
-                <input placeholder="Código (SKU)" value={sazForm.sku}
-                  onChange={(e) => setSazForm((f) => ({ ...f, sku: e.target.value }))}
-                  onBlur={(e) => buscarDescricaoSaz(e.target.value)}
-                  className="border border-cobeb-border rounded-lg px-2 py-1 text-xs" />
-                <input readOnly placeholder="Produto (automático)" value={sazForm.descricao}
-                  className="border border-cobeb-border rounded-lg px-2 py-1 text-xs bg-slate-50 text-slate-500 col-span-2" />
-                <select value={sazForm.tendencia} onChange={(e) => setSazForm((f) => ({ ...f, tendencia: e.target.value }))}
-                  className="border border-cobeb-border rounded-lg px-2 py-1 text-xs bg-white">
-                  <option value="bloqueio">Bloqueio (fora do plano)</option>
-                  <option value="alta">Alta (alvo = máximo)</option>
-                  <option value="queda">Queda (alvo = objetivo)</option>
-                </select>
-                <label className="flex items-center gap-1 text-[11px] text-slate-500">Início
-                  <input type="date" value={sazForm.data_inicio} onChange={(e) => setSazForm((f) => ({ ...f, data_inicio: e.target.value }))}
-                    className="border border-cobeb-border rounded-lg px-1.5 py-1 text-xs flex-1" />
-                </label>
-                <label className="flex items-center gap-1 text-[11px] text-slate-500">Fim
-                  <input type="date" value={sazForm.data_fim} onChange={(e) => setSazForm((f) => ({ ...f, data_fim: e.target.value }))}
-                    className="border border-cobeb-border rounded-lg px-1.5 py-1 text-xs flex-1" />
-                </label>
-                <input placeholder="Observação" value={sazForm.observacao}
-                  onChange={(e) => setSazForm((f) => ({ ...f, observacao: e.target.value }))}
-                  className="border border-cobeb-border rounded-lg px-2 py-1 text-xs" />
-              </div>
-              <div className="flex items-center justify-between">
-                <p className="text-[11px] text-slate-400">Sem datas = vale sempre. Bloqueio tira do plano; alta mira o máximo; queda mira o objetivo.</p>
-                <button onClick={salvarSaz} disabled={sazSalvando}
-                  className="flex items-center gap-1.5 bg-cobeb-navy text-white rounded-lg px-3 py-1 text-xs font-semibold hover:bg-cobeb-navy/90 disabled:opacity-50">
-                  <Plus size={13} /> {sazSalvando ? 'Salvando…' : 'Adicionar'}
-                </button>
-              </div>
-              {sazErro && <div className="text-xs text-red-600 flex items-center gap-1"><AlertCircle size={13} /> {sazErro}</div>}
-            </div>
-
-            {/* Lista */}
-            {sazLoading ? (
-              <div className="flex justify-center py-10"><div className="w-7 h-7 border-2 border-cobeb-navy border-t-transparent rounded-full animate-spin" /></div>
-            ) : sazList.length === 0 ? (
-              <div className="bg-white rounded-2xl border border-cobeb-border p-8 text-center text-slate-500 text-sm">Nenhuma sazonalidade cadastrada.</div>
-            ) : (
-              <div className="bg-white rounded-2xl border border-cobeb-border overflow-hidden">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead>
-                      <tr className="bg-[#EBF5FF] text-slate-600 text-[10px] uppercase tracking-wide">
-                        <th className="text-left px-2 py-1.5 font-semibold">CD</th>
-                        <th className="text-left px-2 py-1.5 font-semibold">SKU</th>
-                        <th className="text-left px-2 py-1.5 font-semibold">Produto</th>
-                        <th className="text-left px-2 py-1.5 font-semibold">Tendência</th>
-                        <th className="text-center px-2 py-1.5 font-semibold">Início</th>
-                        <th className="text-center px-2 py-1.5 font-semibold">Fim</th>
-                        <th className="text-left px-2 py-1.5 font-semibold">Obs.</th>
-                        <th className="px-2 py-1.5"></th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {sazList.map((r) => (
-                        <tr key={r.id} className="border-b border-slate-50 hover:bg-slate-50">
-                          <td className="px-2 py-1.5 text-slate-500 whitespace-nowrap">{r.revenda || nomeCD[r.unidade_id] || '—'}</td>
-                          <td className="px-2 py-1.5 font-mono text-slate-600">{r.sku}</td>
-                          <td className="px-2 py-1.5 text-cobeb-text min-w-[160px]">{r.descricao || '—'}</td>
-                          <td className="px-2 py-1.5">
-                            <span className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full border ${TEND[r.tendencia]?.cls ?? ''}`}>{TEND[r.tendencia]?.label ?? r.tendencia}</span>
-                          </td>
-                          <td className="px-2 py-1.5 text-center text-slate-500">{dtBR(r.data_inicio)}</td>
-                          <td className="px-2 py-1.5 text-center text-slate-500">{dtBR(r.data_fim)}</td>
-                          <td className="px-2 py-1.5 text-slate-500">{r.observacao || '—'}</td>
-                          <td className="px-2 py-1.5 text-right">
-                            <button onClick={() => excluirSaz(r.id)} className="text-slate-400 hover:text-red-600" title="Excluir">
-                              <Trash2 size={13} />
-                            </button>
-                          </td>
                         </tr>
                       ))}
                     </tbody>

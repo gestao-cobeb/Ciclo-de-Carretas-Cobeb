@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
-import { LayoutDashboard, BarChart2, Truck, ClipboardList, Shield, Monitor, LogOut, Wifi, Table2, Users, FileSpreadsheet, Forklift, RotateCcw, Activity, Beer, AlertTriangle, PackageSearch, ShoppingCart } from 'lucide-react'
+import { LayoutDashboard, BarChart2, Truck, ClipboardList, Shield, Monitor, LogOut, Wifi, Table2, Users, FileSpreadsheet, Forklift, RotateCcw, Activity, Beer, AlertTriangle, PackageSearch, ShoppingCart, CalendarRange } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 import { supabase } from '../lib/supabase'
 
@@ -164,7 +164,7 @@ export const MODULOS = [
     key:   'agente_marcacao',
     rota:  '/agente-marcacao',
     label: 'Agente de Marcação',
-    desc:  'Sugestão de puxada, validação e sazonalidade',
+    desc:  'Sugestão de puxada e validação',
     Icon:  PackageSearch,
     cor:   'bg-emerald-600',
     borda: 'border-emerald-600/30',
@@ -181,6 +181,17 @@ export const MODULOS = [
     borda: 'border-rose-600/30',
     texto: 'text-rose-700',
     fundo: 'bg-rose-600/5 hover:bg-rose-600/10',
+  },
+  {
+    key:   'sazonalidade',
+    rota:  '/sazonalidade',
+    label: 'Sazonalidade',
+    desc:  'Bloqueio, alta e queda por CD e SKU para o motor de puxada',
+    Icon:  CalendarRange,
+    cor:   'bg-violet-600',
+    borda: 'border-violet-600/30',
+    texto: 'text-violet-700',
+    fundo: 'bg-violet-600/5 hover:bg-violet-600/10',
   },
 ]
 

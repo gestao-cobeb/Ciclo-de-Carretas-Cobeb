@@ -28,6 +28,7 @@ import DemandaChopp from './pages/DemandaChopp'
 import JustificativaFuro from './pages/JustificativaFuro'
 import AgenteMarcacao from './pages/AgenteMarcacao'
 import SolicitacaoComercial from './pages/SolicitacaoComercial'
+import Sazonalidade from './pages/Sazonalidade'
 
 // Perfis que têm acesso a qualquer guia do dashboard — adicione aqui para garantir
 // que novas guias fiquem acessíveis sem mudança adicional nas rotas.
@@ -58,6 +59,7 @@ const MODO_ROTA = {
   justificativa_furo: '/justificativa-furo',
   agente_marcacao: '/agente-marcacao',
   solicitacao_comercial: '/solicitacao-comercial',
+  sazonalidade: '/sazonalidade',
 }
 
 function Spinner() {
@@ -168,6 +170,9 @@ function AppRoutes() {
       />
       <Route path="/solicitacao-comercial"
         element={<ProtectedRoute allowedRoles={['admin']}><SolicitacaoComercial /></ProtectedRoute>}
+      />
+      <Route path="/sazonalidade"
+        element={<ProtectedRoute allowedRoles={['admin']}><Sazonalidade /></ProtectedRoute>}
       />
 
       <Route path="/"  element={<Navigate to={home} replace />} />
