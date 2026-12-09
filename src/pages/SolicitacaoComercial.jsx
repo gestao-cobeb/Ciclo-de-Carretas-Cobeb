@@ -14,6 +14,9 @@ const VAZIO = { unidade_id: '', sku: '', descricao: '', quantidade_paletes: '', 
 export default function SolicitacaoComercial() {
   const { profile, signOut, modoVisao, setModoVisao } = useAuth()
   const navigate = useNavigate()
+  // Só admin total conclui (alterna status) ou exclui; os demais só cadastram.
+  // A baixa automática por puxado (marc_sol_comercial_baixar) continua para todos.
+  const isAdminTotal = profile?.acesso_total === true
 
   const [unidades, setUnidades] = useState([])
   const [lista, setLista] = useState([])
@@ -95,6 +98,7 @@ export default function SolicitacaoComercial() {
   }
 
   async function alternarStatus(r) {
+    if (!isAdminTotal) return
     const novo = r.status === 'PENDENTE' ? 'ATENDIDA' : 'PENDENTE'
     await supabase.from('marc_sol_comercial')
       .update({ status: novo, atualizado_por_nome: profile?.nome ?? null, updated_at: new Date().toISOString() })
@@ -103,6 +107,7 @@ export default function SolicitacaoComercial() {
   }
 
   async function excluir(id) {
+    if (!isAdminTotal) return
     await supabase.from('marc_sol_comercial').delete().eq('id', id)
     await carregar()
   }
@@ -207,11 +212,17 @@ export default function SolicitacaoComercial() {
                   {lista.map((r) => (
                     <tr key={r.id} className="border-b border-slate-50 hover:bg-slate-50">
                       <td className="px-2 py-1.5">
-                        <button onClick={() => alternarStatus(r)}
-                          className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${r.status === 'PENDENTE' ? 'bg-amber-100 text-amber-700 border-amber-200' : 'bg-emerald-100 text-emerald-700 border-emerald-200'}`}
-                          title="Clique para alternar">
-                          {r.status === 'PENDENTE' ? <Clock size={10} /> : <Check size={10} />} {r.status}
-                        </button>
+                        {isAdminTotal ? (
+                          <button onClick={() => alternarStatus(r)}
+                            className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${r.status === 'PENDENTE' ? 'bg-amber-100 text-amber-700 border-amber-200' : 'bg-emerald-100 text-emerald-700 border-emerald-200'}`}
+                            title="Clique para alternar">
+                            {r.status === 'PENDENTE' ? <Clock size={10} /> : <Check size={10} />} {r.status}
+                          </button>
+                        ) : (
+                          <span className={`inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${r.status === 'PENDENTE' ? 'bg-amber-100 text-amber-700 border-amber-200' : 'bg-emerald-100 text-emerald-700 border-emerald-200'}`}>
+                            {r.status === 'PENDENTE' ? <Clock size={10} /> : <Check size={10} />} {r.status}
+                          </span>
+                        )}
                       </td>
                       <td className="px-2 py-1.5 text-slate-500 whitespace-nowrap">{r.revenda || nomeCD[r.unidade_id] || '—'}</td>
                       <td className="px-2 py-1.5 font-mono text-slate-600">{r.sku}</td>
@@ -233,9 +244,11 @@ export default function SolicitacaoComercial() {
                       <td className="px-2 py-1.5 text-slate-500 whitespace-nowrap">{r.criado_por_nome || '—'}</td>
                       <td className="px-2 py-1.5 text-center text-slate-500 whitespace-nowrap">{dtBR(r.data_evento || r.created_at)}</td>
                       <td className="px-2 py-1.5 text-right">
-                        <button onClick={() => excluir(r.id)} className="text-slate-400 hover:text-red-600" title="Excluir">
-                          <Trash2 size={13} />
-                        </button>
+                        {isAdminTotal && (
+                          <button onClick={() => excluir(r.id)} className="text-slate-400 hover:text-red-600" title="Excluir">
+                            <Trash2 size={13} />
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))}
