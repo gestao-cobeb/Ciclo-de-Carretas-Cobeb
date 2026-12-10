@@ -106,6 +106,18 @@ const dtBR = (d) => (d ? String(d).slice(0, 10).split('-').reverse().join('/') :
 const temCodigoGiro = (v) => { const s = String(v ?? '').trim(); return s !== '' && s !== '0' }
 const normEmb = (s) => String(s ?? '').trim().toLowerCase()
 
+// Janela de datas das abas Carros/Programação: só os últimos 7 dias contados a
+// partir da MAIOR data importada (mesma âncora da limpeza, SQL 142). Recebe as
+// datas 'YYYY-MM-DD' em ordem decrescente e devolve só as que estão na janela.
+const JANELA_DATAS_DIAS = 7
+function datasNaJanela(datasDesc) {
+  if (!datasDesc.length) return datasDesc
+  const d = new Date(`${datasDesc[0]}T00:00:00Z`)   // UTC p/ não deslocar o dia
+  d.setUTCDate(d.getUTCDate() - JANELA_DATAS_DIAS)
+  const inicio = d.toISOString().slice(0, 10)       // janela [inicio, maior]
+  return datasDesc.filter((dt) => dt >= inicio)
+}
+
 // Gera e baixa uma planilha (.xls; fallback .xlsx) a partir de array-de-arrays.
 function baixarPlanilha(nomeBase, aoa, sheetName) {
   const ws = XLSX.utils.aoa_to_sheet(aoa)
@@ -349,7 +361,7 @@ export default function AgenteMarcacao() {
   useEffect(() => { if (aba === 'carros') carregarCarros() }, [aba, carregarCarros])
 
   const datasCarros = useMemo(
-    () => [...new Set(pedidosRaw.map((p) => p.data_puxada))].sort().reverse(),
+    () => datasNaJanela([...new Set(pedidosRaw.map((p) => p.data_puxada))].sort().reverse()),
     [pedidosRaw],
   )
   useEffect(() => {
@@ -392,7 +404,7 @@ export default function AgenteMarcacao() {
   useEffect(() => { if (aba === 'programacao') carregarProgramacao() }, [aba, carregarProgramacao])
 
   const datasProg = useMemo(
-    () => [...new Set(progPedidos.map((p) => p.data_puxada))].sort().reverse(),
+    () => datasNaJanela([...new Set(progPedidos.map((p) => p.data_puxada))].sort().reverse()),
     [progPedidos],
   )
   useEffect(() => {
