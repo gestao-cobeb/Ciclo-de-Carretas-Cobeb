@@ -17,6 +17,7 @@ export default function SolicitacaoComercial() {
   // Só admin total conclui (alterna status) ou exclui; os demais só cadastram.
   // A baixa automática por puxado (marc_sol_comercial_baixar) continua para todos.
   const isAdminTotal = profile?.acesso_total === true
+  const [aba, setAba] = useState('solicitacao')
 
   const [unidades, setUnidades] = useState([])
   const [lista, setLista] = useState([])
@@ -139,6 +140,21 @@ export default function SolicitacaoComercial() {
       </header>
 
       <main className="max-w-4xl mx-auto px-3 sm:px-4 pt-4 pb-12 space-y-4">
+        {/* Abas */}
+        <div className="flex rounded-2xl border border-cobeb-border overflow-hidden text-sm font-semibold bg-white">
+          {[
+            { value: 'solicitacao', label: 'Solicitação Comercial' },
+            { value: 'chopp_hub', label: 'Marcação de Chopp e Demanda HUB' },
+          ].map(({ value, label }) => (
+            <button key={value} onClick={() => setAba(value)}
+              className={`flex-1 py-2.5 transition-colors ${aba === value ? 'bg-cobeb-navy text-white' : 'text-slate-500 hover:bg-[#EBF5FF]'}`}>
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {aba === 'solicitacao' && (
+          <>
         {/* Formulário */}
         <div className="bg-white rounded-xl border border-cobeb-border p-3 space-y-2">
           <p className="text-xs font-semibold text-cobeb-text">Nova solicitação</p>
@@ -257,7 +273,170 @@ export default function SolicitacaoComercial() {
             </div>
           </div>
         )}
+          </>
+        )}
+        {aba === 'chopp_hub' && <MarcacaoChoppHub />}
       </main>
+    </div>
+  )
+}
+
+const CAPACIDADE_VEICULO = 28  // paletes por veículo — usado na integração futura com o motor
+const CH_VAZIO = { unidade_id: '', fabrica_id: '', data_puxada: '', paletes_chopp: '', paletes_hub: '', observacao: '' }
+
+// Aba "Marcação de Chopp e Demanda HUB": reserva de paletes de chopp e HUB
+// (Marketplace) por fábrica, CD e data. SÓ CADASTRO nesta etapa — a integração
+// com o motor (descontar da capacidade do veículo, 28) vem depois.
+function MarcacaoChoppHub() {
+  const { profile } = useAuth()
+  const isAdminTotal = profile?.acesso_total === true
+  const [cds, setCds] = useState([])
+  const [fabricas, setFabricas] = useState([])
+  const [lista, setLista] = useState([])
+  const [form, setForm] = useState(CH_VAZIO)
+  const [loading, setLoading] = useState(false)
+  const [erro, setErro] = useState(null)
+  const [salvando, setSalvando] = useState(false)
+
+  const nomeCD = useMemo(() => Object.fromEntries(cds.map((u) => [u.id, u.nome])), [cds])
+  const nomeFab = useMemo(() => Object.fromEntries(fabricas.map((u) => [u.id, u.nome])), [fabricas])
+
+  const carregar = useCallback(async () => {
+    setLoading(true); setErro(null)
+    const { data, error } = await supabase.from('marc_chopp_hub')
+      .select('id, unidade_id, cd_nome, fabrica_id, fabrica_nome, data_puxada, paletes_chopp, paletes_hub, observacao, criado_por_nome, created_at')
+      .order('data_puxada', { ascending: false }).order('created_at', { ascending: false })
+    if (error) setErro(error.message)
+    setLista(data ?? [])
+    setLoading(false)
+  }, [])
+
+  useEffect(() => {
+    supabase.from('unidades').select('id, nome').eq('tipo', 'revenda').eq('ativo', true).order('nome')
+      .then(({ data }) => setCds(data ?? []))
+    supabase.from('unidades').select('id, nome').eq('tipo', 'fabrica').eq('ativo', true).order('nome')
+      .then(({ data }) => setFabricas(data ?? []))
+    carregar()
+  }, [carregar])
+
+  async function salvar() {
+    if (!form.unidade_id) { setErro('Selecione o CD.'); return }
+    if (!form.fabrica_id) { setErro('Selecione a fábrica.'); return }
+    if (!form.data_puxada) { setErro('Informe a data da puxada.'); return }
+    const ch = Number(form.paletes_chopp) || 0
+    const hub = Number(form.paletes_hub) || 0
+    if (ch <= 0 && hub <= 0) { setErro('Informe paletes de chopp e/ou HUB.'); return }
+    setSalvando(true); setErro(null)
+    try {
+      const { error } = await supabase.from('marc_chopp_hub').insert({
+        unidade_id: form.unidade_id,
+        cd_nome: nomeCD[form.unidade_id] ?? null,
+        fabrica_id: form.fabrica_id,
+        fabrica_nome: nomeFab[form.fabrica_id] ?? null,
+        data_puxada: form.data_puxada,
+        paletes_chopp: ch,
+        paletes_hub: hub,
+        observacao: form.observacao || null,
+        criado_por: profile?.id,
+        criado_por_nome: profile?.nome ?? null,
+      })
+      if (error) throw error
+      setForm(CH_VAZIO)
+      await carregar()
+    } catch (e) {
+      setErro(e.message || 'Erro ao salvar.')
+    } finally {
+      setSalvando(false)
+    }
+  }
+
+  async function excluir(id) {
+    if (!isAdminTotal) return
+    await supabase.from('marc_chopp_hub').delete().eq('id', id)
+    await carregar()
+  }
+
+  return (
+    <div className="space-y-4">
+      {/* Formulário */}
+      <div className="bg-white rounded-xl border border-cobeb-border p-3 space-y-2">
+        <p className="text-xs font-semibold text-cobeb-text">Nova marcação (Chopp / HUB)</p>
+        <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
+          <select value={form.unidade_id} onChange={(e) => setForm((f) => ({ ...f, unidade_id: e.target.value }))}
+            className="border border-cobeb-border rounded-lg px-2 py-1 text-xs bg-white">
+            <option value="">CD…</option>
+            {cds.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
+          </select>
+          <select value={form.fabrica_id} onChange={(e) => setForm((f) => ({ ...f, fabrica_id: e.target.value }))}
+            className="border border-cobeb-border rounded-lg px-2 py-1 text-xs bg-white">
+            <option value="">Fábrica…</option>
+            {fabricas.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
+          </select>
+          <input type="date" value={form.data_puxada} onChange={(e) => setForm((f) => ({ ...f, data_puxada: e.target.value }))}
+            className="border border-cobeb-border rounded-lg px-2 py-1 text-xs" />
+          <input type="number" min="0" step="0.1" placeholder="Paletes Chopp" value={form.paletes_chopp}
+            onChange={(e) => setForm((f) => ({ ...f, paletes_chopp: e.target.value }))}
+            className="border border-cobeb-border rounded-lg px-2 py-1 text-xs" />
+          <input type="number" min="0" step="0.1" placeholder="Paletes HUB" value={form.paletes_hub}
+            onChange={(e) => setForm((f) => ({ ...f, paletes_hub: e.target.value }))}
+            className="border border-cobeb-border rounded-lg px-2 py-1 text-xs" />
+          <input placeholder="Obs (opcional)" value={form.observacao}
+            onChange={(e) => setForm((f) => ({ ...f, observacao: e.target.value }))}
+            className="border border-cobeb-border rounded-lg px-2 py-1 text-xs" />
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-[11px] text-slate-400">Capacidade do veículo: {CAPACIDADE_VEICULO} paletes. O motor vai descontar o chopp/HUB marcado da capacidade (etapa futura).</p>
+          <button onClick={salvar} disabled={salvando}
+            className="flex items-center gap-1.5 bg-cobeb-navy text-white rounded-lg px-3 py-1 text-xs font-semibold hover:bg-cobeb-navy/90 disabled:opacity-50">
+            <Plus size={13} /> {salvando ? 'Salvando…' : 'Adicionar'}
+          </button>
+        </div>
+        {erro && <div className="text-xs text-red-600 flex items-center gap-1"><AlertCircle size={13} /> {erro}</div>}
+      </div>
+
+      {/* Lista */}
+      {loading ? (
+        <div className="flex justify-center py-10"><div className="w-7 h-7 border-2 border-cobeb-navy border-t-transparent rounded-full animate-spin" /></div>
+      ) : lista.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-cobeb-border p-8 text-center text-slate-500 text-sm">Nenhuma marcação lançada.</div>
+      ) : (
+        <div className="bg-white rounded-2xl border border-cobeb-border overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="bg-[#EBF5FF] text-slate-600 text-[10px] uppercase tracking-wide">
+                  <th className="text-center px-2 py-1.5 font-semibold">Data</th>
+                  <th className="text-left px-2 py-1.5 font-semibold">Fábrica</th>
+                  <th className="text-left px-2 py-1.5 font-semibold">CD</th>
+                  <th className="text-right px-2 py-1.5 font-semibold">Chopp (plt)</th>
+                  <th className="text-right px-2 py-1.5 font-semibold">HUB (plt)</th>
+                  <th className="text-left px-2 py-1.5 font-semibold">Obs.</th>
+                  <th className="text-left px-2 py-1.5 font-semibold">Lançado por</th>
+                  <th className="px-2 py-1.5"></th>
+                </tr>
+              </thead>
+              <tbody>
+                {lista.map((r) => (
+                  <tr key={r.id} className="border-b border-slate-50 hover:bg-slate-50">
+                    <td className="px-2 py-1.5 text-center text-slate-500 whitespace-nowrap">{dtBR(r.data_puxada)}</td>
+                    <td className="px-2 py-1.5 text-slate-500 whitespace-nowrap">{r.fabrica_nome || nomeFab[r.fabrica_id] || '—'}</td>
+                    <td className="px-2 py-1.5 text-slate-500 whitespace-nowrap">{r.cd_nome || nomeCD[r.unidade_id] || '—'}</td>
+                    <td className="px-2 py-1.5 text-right tabular-nums font-semibold text-cobeb-navy">{fmt(r.paletes_chopp)}</td>
+                    <td className="px-2 py-1.5 text-right tabular-nums font-semibold text-cobeb-navy">{fmt(r.paletes_hub)}</td>
+                    <td className="px-2 py-1.5 text-slate-500">{r.observacao || '—'}</td>
+                    <td className="px-2 py-1.5 text-slate-500 whitespace-nowrap">{r.criado_por_nome || '—'}</td>
+                    <td className="px-2 py-1.5 text-right">
+                      {isAdminTotal && (
+                        <button onClick={() => excluir(r.id)} className="text-slate-400 hover:text-red-600" title="Excluir"><Trash2 size={13} /></button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
