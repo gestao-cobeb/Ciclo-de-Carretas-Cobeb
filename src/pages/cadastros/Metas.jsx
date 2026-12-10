@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react'
-import { Target, RotateCcw, Plus, ToggleLeft, ToggleRight, ChevronLeft, ChevronRight, BarChart3, Beer, Trash2, AlertTriangle, Clock } from 'lucide-react'
+import { Target, RotateCcw, Plus, ToggleLeft, ToggleRight, ChevronLeft, ChevronRight, BarChart3, Beer, Trash2, AlertTriangle, Clock, PackageSearch } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
 
@@ -940,6 +940,107 @@ function FabricaIslotes() {
   )
 }
 
+// Embalagens do Ativo de Giro (consumido pela aba Programação de Puxada, módulo
+// Marcação). Mapeia o valor da coluna G do catálogo (produtos_catalogo.embalagem)
+// para o rótulo curto que sai na programação do WhatsApp (ex.: '017 - GARRAFA
+// MEIA' → '300ml'). Embalagem sem cadastro aqui cai no texto bruto da coluna G.
+function EmbalagensGiro() {
+  const { profile } = useAuth()
+  const [lista, setLista]       = useState([])
+  const [loading, setLoading]   = useState(true)
+  const [embalagem, setEmbalagem] = useState('')
+  const [rotulo, setRotulo]     = useState('')
+  const [salvando, setSalvando] = useState(false)
+  const [erro, setErro]         = useState('')
+
+  useEffect(() => { load() }, [])
+
+  async function load() {
+    setLoading(true)
+    const { data } = await supabase
+      .from('embalagens_giro')
+      .select('id, embalagem, rotulo')
+      .order('embalagem')
+    setLista(data ?? [])
+    setLoading(false)
+  }
+
+  async function adicionar() {
+    const emb = embalagem.trim(), rot = rotulo.trim()
+    if (!emb || !rot) return
+    setSalvando(true); setErro('')
+    const { error } = await supabase.from('embalagens_giro')
+      .insert({ embalagem: emb, rotulo: rot, criado_por: profile?.id ?? null })
+    setSalvando(false)
+    if (error) { setErro(error.message); return }
+    setEmbalagem(''); setRotulo('')
+    load()
+  }
+
+  async function excluir(id) {
+    await supabase.from('embalagens_giro').delete().eq('id', id)
+    setLista(prev => prev.filter(r => r.id !== id))
+  }
+
+  return (
+    <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-5">
+      <div className="mb-4">
+        <p className="text-cobeb-text font-semibold text-sm">Embalagens do Ativo de Giro</p>
+        <p className="text-slate-500 text-xs mt-0.5">Como cada embalagem (coluna G do cadastro de produto) deve aparecer na programação. Ex.: <span className="font-mono">017 - GARRAFA MEIA</span> → <span className="font-mono">300ml</span>. Embalagem sem cadastro sai com o texto original.</p>
+      </div>
+
+      {/* Adicionar */}
+      <div className="flex flex-col sm:flex-row gap-2 mb-4">
+        <input
+          type="text"
+          placeholder="Embalagem (col G). Ex: 017 - GARRAFA MEIA"
+          value={embalagem}
+          onChange={e => setEmbalagem(e.target.value)}
+          className="flex-1 text-sm border border-cobeb-border rounded-xl px-3 py-2 focus:outline-none focus:border-cobeb-blue transition-colors"
+        />
+        <input
+          type="text"
+          placeholder="Rótulo. Ex: 300ml"
+          value={rotulo}
+          onChange={e => setRotulo(e.target.value)}
+          onKeyDown={e => e.key === 'Enter' && adicionar()}
+          className="sm:w-40 text-sm border border-cobeb-border rounded-xl px-3 py-2 focus:outline-none focus:border-cobeb-blue transition-colors"
+        />
+        <button
+          onClick={adicionar}
+          disabled={salvando || !embalagem.trim() || !rotulo.trim()}
+          className="px-4 py-2 bg-cobeb-navy hover:bg-cobeb-blue disabled:opacity-40 text-white text-sm font-semibold rounded-xl transition-colors flex items-center gap-1.5 justify-center">
+          <Plus size={14} /> Adicionar
+        </button>
+      </div>
+      {erro && <p className="text-red-500 text-xs mb-3">{erro}</p>}
+
+      {loading ? (
+        <div className="flex justify-center py-6">
+          <div className="w-5 h-5 border-2 border-cobeb-navy border-t-transparent rounded-full animate-spin" />
+        </div>
+      ) : lista.length === 0 ? (
+        <p className="text-slate-400 text-sm text-center py-4">Nenhuma embalagem cadastrada.</p>
+      ) : (
+        <div className="space-y-2">
+          {lista.map(r => (
+            <div key={r.id} className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border border-cobeb-border bg-[#EBF5FF]/50">
+              <span className="text-sm text-cobeb-text flex-1 truncate">{r.embalagem}</span>
+              <span className="text-xs font-semibold text-cobeb-navy bg-white border border-cobeb-border rounded-lg px-2 py-0.5 shrink-0">{r.rotulo}</span>
+              <button
+                onClick={() => excluir(r.id)}
+                className="text-slate-400 hover:text-red-600 transition-colors shrink-0 p-1"
+                title="Excluir">
+                <Trash2 size={16} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function Metas() {
   return (
     <div className="px-5 py-4 max-w-2xl space-y-5">
@@ -979,6 +1080,12 @@ export default function Metas() {
         <p className="text-cobeb-text font-semibold text-sm">Agendamento de Carregamento</p>
       </div>
       <FabricaIslotes />
+
+      <div className="flex items-center gap-2 mt-6 mb-1">
+        <PackageSearch size={15} className="text-emerald-600" />
+        <p className="text-cobeb-text font-semibold text-sm">Programação de Puxada</p>
+      </div>
+      <EmbalagensGiro />
     </div>
   )
 }
