@@ -163,7 +163,7 @@ export const MODULOS = [
   {
     key:   'agente_marcacao',
     rota:  '/agente-marcacao',
-    label: 'Agente de Marcação',
+    label: 'Marcação',
     desc:  'Sugestão de puxada e validação',
     Icon:  PackageSearch,
     cor:   'bg-emerald-600',

@@ -136,7 +136,7 @@ export default function GraficosAgenteMarcacao() {
       {/* Filtro próprio */}
       <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-2 flex flex-wrap items-center gap-2">
         <span className="text-xs font-semibold text-cobeb-text flex items-center gap-1.5 ml-1">
-          <PackageSearch size={14} className="text-emerald-600" /> Agente de Marcação
+          <PackageSearch size={14} className="text-emerald-600" /> Marcação
         </span>
         <select value={cd} onChange={(e) => setCd(e.target.value)}
           className="border border-cobeb-border rounded-lg px-2 py-1 text-xs bg-white">
@@ -175,7 +175,7 @@ export default function GraficosAgenteMarcacao() {
         </div>
       ) : sugestoes.length === 0 ? (
         <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-6 text-center text-slate-500 text-sm">
-          Sem dados do Agente de Marcação (sincronize o Painel de Estoque).
+          Sem dados da Marcação (sincronize o Painel de Estoque).
         </div>
       ) : (
         <>

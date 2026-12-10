@@ -1658,7 +1658,7 @@ export default function Importacao() {
 
       {/* ── Agente de Marcação: Alocação Semanal + Curva ABC ── */}
       <div className="max-w-lg mx-auto px-4 pb-8 space-y-4">
-        <p className="text-slate-400 text-[11px] font-semibold uppercase tracking-wide px-1">Agente de Marcação</p>
+        <p className="text-slate-400 text-[11px] font-semibold uppercase tracking-wide px-1">Marcação</p>
         <ImportCardMarcacao
           titulo="Alocação Semanal"
           descricao="Arquivo Alocação Semanal.xlsx — malha fábrica × CD"

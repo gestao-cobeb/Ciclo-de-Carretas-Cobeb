@@ -515,7 +515,7 @@ export default function AgenteMarcacao() {
       <header className="sticky top-0 z-40 bg-cobeb-navy border-b border-blue-800 px-3 py-2 sm:px-5 sm:py-3.5 flex items-center justify-between shadow-md shadow-cobeb-navy/20">
         <div className="flex items-center gap-2 min-w-0">
           <PackageSearch size={16} className="text-emerald-400 shrink-0" />
-          <p className="text-white text-sm font-semibold truncate">Agente de Marcação</p>
+          <p className="text-white text-sm font-semibold truncate">Marcação</p>
         </div>
         <div className="flex items-center gap-1">
           {modoVisao && (
