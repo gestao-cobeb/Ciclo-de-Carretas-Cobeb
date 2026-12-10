@@ -27,8 +27,21 @@ export default function Sazonalidade() {
   const [loading, setLoading] = useState(false)
   const [erro, setErro] = useState(null)
   const [salvando, setSalvando] = useState(false)
+  const [filtroUnidade, setFiltroUnidade] = useState('')
+  const [filtroBusca, setFiltroBusca] = useState('')
 
   const nomeCD = useMemo(() => Object.fromEntries(unidades.map((u) => [u.id, u.nome])), [unidades])
+
+  // Filtra por CD e por texto na descrição/SKU (ex.: "brahma" traz todos os SKUs
+  // com brahma na descrição). Case-insensitive, no cliente (a lista já vem toda).
+  const listaFiltrada = useMemo(() => {
+    const q = filtroBusca.trim().toLowerCase()
+    return lista.filter((r) => {
+      if (filtroUnidade && r.unidade_id !== filtroUnidade) return false
+      if (q && !`${r.descricao ?? ''} ${r.sku ?? ''}`.toLowerCase().includes(q)) return false
+      return true
+    })
+  }, [lista, filtroUnidade, filtroBusca])
 
   const carregar = useCallback(async () => {
     setLoading(true); setErro(null)
@@ -146,11 +159,30 @@ export default function Sazonalidade() {
           {erro && <div className="text-xs text-red-600 flex items-center gap-1"><AlertCircle size={13} /> {erro}</div>}
         </div>
 
+        {/* Filtros */}
+        <div className="bg-white rounded-xl border border-cobeb-border p-2 flex flex-wrap items-center gap-2">
+          <select value={filtroUnidade} onChange={(e) => setFiltroUnidade(e.target.value)}
+            className="border border-cobeb-border rounded-lg px-2 py-1 text-xs bg-white">
+            <option value="">Todos os CDs</option>
+            {unidades.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
+          </select>
+          <input placeholder="Buscar produto (ex.: brahma)" value={filtroBusca}
+            onChange={(e) => setFiltroBusca(e.target.value)}
+            className="flex-1 min-w-[160px] border border-cobeb-border rounded-lg px-2 py-1 text-xs" />
+          <span className="text-[11px] text-slate-400 whitespace-nowrap">{listaFiltrada.length} de {lista.length}</span>
+          {(filtroUnidade || filtroBusca) && (
+            <button onClick={() => { setFiltroUnidade(''); setFiltroBusca('') }}
+              className="text-[11px] text-slate-500 hover:text-cobeb-navy border border-cobeb-border rounded-lg px-2 py-1">Limpar</button>
+          )}
+        </div>
+
         {/* Lista */}
         {loading ? (
           <div className="flex justify-center py-10"><div className="w-7 h-7 border-2 border-cobeb-navy border-t-transparent rounded-full animate-spin" /></div>
         ) : lista.length === 0 ? (
           <div className="bg-white rounded-2xl border border-cobeb-border p-8 text-center text-slate-500 text-sm">Nenhuma sazonalidade cadastrada.</div>
+        ) : listaFiltrada.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-cobeb-border p-8 text-center text-slate-500 text-sm">Nenhum resultado para o filtro.</div>
         ) : (
           <div className="bg-white rounded-2xl border border-cobeb-border overflow-hidden">
             <div className="overflow-x-auto">
@@ -168,7 +200,7 @@ export default function Sazonalidade() {
                   </tr>
                 </thead>
                 <tbody>
-                  {lista.map((r) => (
+                  {listaFiltrada.map((r) => (
                     <tr key={r.id} className="border-b border-slate-50 hover:bg-slate-50">
                       <td className="px-2 py-1.5 text-slate-500 whitespace-nowrap">{r.revenda || nomeCD[r.unidade_id] || '—'}</td>
                       <td className="px-2 py-1.5 font-mono text-slate-600">{r.sku}</td>
