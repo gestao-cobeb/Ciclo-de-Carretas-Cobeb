@@ -538,6 +538,7 @@ export default function AgenteMarcacao() {
             { value: 'sugestao', label: 'Sugestão de Puxada' },
             { value: 'carros', label: 'Carros' },
             { value: 'validar', label: 'Validar Marcação' },
+            { value: 'programacao', label: 'Programação de Puxada' },
           ].map(({ value, label }) => (
             <button key={value} onClick={() => setAba(value)}
               className={`flex-1 py-2.5 transition-colors ${aba === value ? 'bg-cobeb-navy text-white' : 'text-slate-500 hover:bg-[#EBF5FF]'}`}>
@@ -929,6 +930,15 @@ export default function AgenteMarcacao() {
               </div>
             )}
           </>
+        )}
+        {aba === 'programacao' && (
+          <div className="bg-white rounded-2xl border border-cobeb-border p-10 text-center">
+            <div className="w-14 h-14 rounded-2xl bg-amber-100 flex items-center justify-center mx-auto mb-4">
+              <CalendarRange size={26} className="text-amber-600" />
+            </div>
+            <p className="text-cobeb-text font-semibold text-sm">Programação de Puxada</p>
+            <p className="text-slate-500 text-xs mt-1">Em construção — em breve.</p>
+          </div>
         )}
       </main>
     </div>
