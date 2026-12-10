@@ -947,6 +947,7 @@ function FabricaIslotes() {
 function EmbalagensGiro() {
   const { profile } = useAuth()
   const [lista, setLista]       = useState([])
+  const [embalagensCat, setEmbalagensCat] = useState([])   // embalagens distintas do catálogo (col G)
   const [loading, setLoading]   = useState(true)
   const [embalagem, setEmbalagem] = useState('')
   const [rotulo, setRotulo]     = useState('')
@@ -957,13 +958,20 @@ function EmbalagensGiro() {
 
   async function load() {
     setLoading(true)
-    const { data } = await supabase
-      .from('embalagens_giro')
-      .select('id, embalagem, rotulo')
-      .order('embalagem')
-    setLista(data ?? [])
+    const [{ data: cad }, { data: prods }] = await Promise.all([
+      supabase.from('embalagens_giro').select('id, embalagem, rotulo').order('embalagem'),
+      supabase.from('produtos_catalogo').select('embalagem'),
+    ])
+    setLista(cad ?? [])
+    const uniq = [...new Set((prods ?? []).map(p => (p.embalagem || '').trim()).filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b))
+    setEmbalagensCat(uniq)
     setLoading(false)
   }
+
+  // Esconde do seletor as embalagens que já têm rótulo cadastrado.
+  const jaCadastradas = new Set(lista.map(r => (r.embalagem || '').trim().toLowerCase()))
+  const opcoes = embalagensCat.filter(e => !jaCadastradas.has(e.toLowerCase()))
 
   async function adicionar() {
     const emb = embalagem.trim(), rot = rotulo.trim()
@@ -991,13 +999,13 @@ function EmbalagensGiro() {
 
       {/* Adicionar */}
       <div className="flex flex-col sm:flex-row gap-2 mb-4">
-        <input
-          type="text"
-          placeholder="Embalagem (col G). Ex: 017 - GARRAFA MEIA"
+        <select
           value={embalagem}
           onChange={e => setEmbalagem(e.target.value)}
-          className="flex-1 text-sm border border-cobeb-border rounded-xl px-3 py-2 focus:outline-none focus:border-cobeb-blue transition-colors"
-        />
+          className="flex-1 text-sm border border-cobeb-border rounded-xl px-3 py-2 bg-white focus:outline-none focus:border-cobeb-blue transition-colors">
+          <option value="">Embalagem (col G)…</option>
+          {opcoes.map(e => <option key={e} value={e}>{e}</option>)}
+        </select>
         <input
           type="text"
           placeholder="Rótulo. Ex: 300ml"
