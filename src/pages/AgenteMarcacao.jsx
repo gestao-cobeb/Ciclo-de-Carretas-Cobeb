@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback, Fragment } from 'react'
 import {
-  PackageSearch, LogOut, LayoutGrid, RefreshCw, AlertCircle, Target, CheckCircle2, CalendarRange, Truck, Download, DownloadCloud, FileText,
+  PackageSearch, LogOut, LayoutGrid, RefreshCw, AlertCircle, Target, CheckCircle2, CalendarRange, Truck, Download, DownloadCloud, FileText, Copy, Check,
 } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import { useNavigate } from 'react-router-dom'
@@ -100,6 +100,12 @@ const ACIONAVEIS = new Set(['CRÍTICO', 'ALTO', 'MÉDIO', 'SAZ.ALTA'])
 
 const dtBR = (d) => (d ? String(d).slice(0, 10).split('-').reverse().join('/') : '—')
 
+// Ativo de giro: "tem código" = vasilhame/garrafeira presente e diferente de 0/vazio
+// (o catálogo guarda null, '' ou '0' quando não há). normEmb casa a embalagem do
+// catálogo (col G) com o cadastro de rótulos, sem depender de caixa/espaços.
+const temCodigoGiro = (v) => { const s = String(v ?? '').trim(); return s !== '' && s !== '0' }
+const normEmb = (s) => String(s ?? '').trim().toLowerCase()
+
 // Gera e baixa uma planilha (.xls; fallback .xlsx) a partir de array-de-arrays.
 function baixarPlanilha(nomeBase, aoa, sheetName) {
   const ws = XLSX.utils.aoa_to_sheet(aoa)
@@ -174,6 +180,16 @@ export default function AgenteMarcacao() {
   const [valLoading, setValLoading] = useState(false)
   const [valErro, setValErro] = useState(null)
   const [resultados, setResultados] = useState([])
+  // Programação de Puxada — texto da puxada do dia por CD, pronto p/ o WhatsApp
+  const [dataProg, setDataProg] = useState('')
+  const [progPedidos, setProgPedidos] = useState([])
+  const [progAgend, setProgAgend] = useState({})         // numero_pedido -> agendamento
+  const [progCatalogo, setProgCatalogo] = useState({})   // cod_produto -> { embalagem, vasilhame, garrafeira }
+  const [progRotulos, setProgRotulos] = useState({})     // embalagem normalizada -> rótulo
+  const [progMotoristas, setProgMotoristas] = useState({}) // id -> nome
+  const [progLoading, setProgLoading] = useState(false)
+  const [progErro, setProgErro] = useState(null)
+  const [copiado, setCopiado] = useState(null)           // unidade_id copiado (feedback)
 
   const nomeCD = useMemo(() => {
     const m = {}
@@ -338,6 +354,129 @@ export default function AgenteMarcacao() {
   useEffect(() => {
     if (datasCarros.length && !datasCarros.includes(dataColeta)) setDataColeta(datasCarros[0])
   }, [datasCarros, dataColeta])
+
+  // ── Programação de Puxada ──────────────────────────────────────────────────
+  const carregarProgramacao = useCallback(async () => {
+    setProgLoading(true); setProgErro(null)
+    try {
+      const [peds, cat, emb, mots] = await Promise.all([
+        supabase.from('pedidos')
+          .select('numero_pedido, data_puxada, placa, fabrica, revenda, unidade_id, cod_produto, descricao, qtde_pallets, status')
+          .order('data_puxada', { ascending: false }),
+        supabase.from('produtos_catalogo').select('codigo, embalagem, vasilhame, garrafeira'),
+        supabase.from('embalagens_giro').select('embalagem, rotulo'),
+        supabase.from('profiles').select('id, nome').eq('perfil', 'motorista').eq('ativo', true),
+      ])
+      if (peds.error) throw peds.error
+      const lista = (peds.data ?? []).filter((p) => p.status !== 'cancelado' && p.status !== 'excluido_bo')
+      setProgPedidos(lista)
+      const cm = {}; (cat.data ?? []).forEach((c) => { cm[String(c.codigo)] = c }); setProgCatalogo(cm)
+      const rm = {}; (emb.data ?? []).forEach((e) => { rm[normEmb(e.embalagem)] = e.rotulo }); setProgRotulos(rm)
+      const mm = {}; (mots.data ?? []).forEach((m) => { mm[m.id] = m.nome }); setProgMotoristas(mm)
+      const nums = [...new Set(lista.map((p) => p.numero_pedido))]
+      const ags = nums.length
+        ? await fetchInChunks(nums, (chunk) => supabase.from('ordem_coleta_agendamento').select('*').in('numero_pedido', chunk))
+        : []
+      const am = {}; (ags ?? []).forEach((a) => { am[a.numero_pedido] = a }); setProgAgend(am)
+    } catch (e) {
+      setProgErro(e?.message ?? 'Erro ao carregar a programação.')
+      setProgPedidos([])
+    } finally {
+      setProgLoading(false)
+    }
+  }, [])
+
+  useEffect(() => { if (aba === 'programacao') carregarProgramacao() }, [aba, carregarProgramacao])
+
+  const datasProg = useMemo(
+    () => [...new Set(progPedidos.map((p) => p.data_puxada))].sort().reverse(),
+    [progPedidos],
+  )
+  useEffect(() => {
+    if (datasProg.length && !datasProg.includes(dataProg)) setDataProg(datasProg[0])
+  }, [datasProg, dataProg])
+
+  // Monta a programação do dia: por CD, consolida as viagens (mesma placa +
+  // horário de agendamento + fábrica) e calcula o ativo de giro por embalagem.
+  // Só entram pedidos JÁ agendados na aba Carros (com placa do cavalo e horário).
+  const programacao = useMemo(() => {
+    if (!dataProg) return { cds: [], semAgendamento: 0 }
+    const base = progPedidos.filter((p) => p.data_puxada === dataProg)
+    const porCD = new Map()      // unidade_id -> Map(viagemKey -> viagem)
+    let semAgendamento = 0
+    const pedidosSemAg = new Set()
+
+    for (const p of base) {
+      const a = progAgend[p.numero_pedido] || {}
+      const placa = (a.placa_cavalo || '').trim()
+      const horario = (a.horario_agendamento || '').trim()
+      if (!placa || !horario) { pedidosSemAg.add(p.numero_pedido); continue }
+      const fabrica = p.fabrica || ''
+      const cd = p.unidade_id || '—'
+      if (!porCD.has(cd)) porCD.set(cd, new Map())
+      const viagens = porCD.get(cd)
+      const key = `${placa}|${horario}|${fabrica}`
+      if (!viagens.has(key)) {
+        viagens.set(key, {
+          placa, horario, fabrica,
+          motorista: progMotoristas[a.motorista_id] || '',
+          pedidos: new Set(),
+          rotulosOrder: [], full: {}, garrafeira: {}, pbri: 0,
+        })
+      }
+      const v = viagens.get(key)
+      v.pedidos.add(p.numero_pedido)
+      const prod = progCatalogo[String(p.cod_produto)] || {}
+      const emb = prod.embalagem || ''
+      const rotulo = progRotulos[normEmb(emb)] || emb || '(sem embalagem)'
+      const pal = Number(p.qtde_pallets) || 0
+      const temV = temCodigoGiro(prod.vasilhame)
+      const temG = temCodigoGiro(prod.garrafeira)
+      if (temV) {                      // vasilhame (com ou sem garrafeira) → completo no rótulo
+        if (!(rotulo in v.full) && !(rotulo in v.garrafeira)) v.rotulosOrder.push(rotulo)
+        v.full[rotulo] = (v.full[rotulo] || 0) + pal
+      } else if (temG) {               // só garrafeira → caixa vazia
+        if (!(rotulo in v.full) && !(rotulo in v.garrafeira)) v.rotulosOrder.push(rotulo)
+        v.garrafeira[rotulo] = (v.garrafeira[rotulo] || 0) + pal
+      } else {                         // vasilhame 0 e garrafeira 0 → descartável
+        v.pbri += pal
+      }
+    }
+    semAgendamento = pedidosSemAg.size
+
+    const cds = [...porCD.entries()]
+      .map(([cd, viagens]) => ({
+        unidade_id: cd,
+        nome: nomeCD[cd] || '—',
+        viagens: [...viagens.values()].sort((x, y) => (x.horario || '').localeCompare(y.horario || '')),
+      }))
+      .sort((x, y) => x.nome.localeCompare(y.nome))
+    return { cds, semAgendamento }
+  }, [progPedidos, dataProg, progAgend, progCatalogo, progRotulos, progMotoristas, nomeCD])
+
+  // Texto final de um CD (título + viagens), pronto para colar no WhatsApp.
+  const textoProgramacaoCD = useCallback((cd) => {
+    const linhas = [`PROGRAMAÇÃO DE PUXADA ${cd.nome} ${dtBR(dataProg)}`, '']
+    for (const v of cd.viagens) {
+      linhas.push(`${v.placa}${v.motorista ? ` - ${v.motorista}` : ''}`)
+      linhas.push(`Pedido - ${[...v.pedidos].join(', ')}`)
+      linhas.push(`Fábrica: ${v.fabrica || '—'}`)
+      linhas.push(`Agendamento: ${v.horario}`)
+      for (const r of v.rotulosOrder) {
+        if (v.full[r] > 0) linhas.push(`${r} - ${fmt(v.full[r])}`)
+        if (v.garrafeira[r] > 0) linhas.push(`${r} - ${fmt(v.garrafeira[r])} (Somente garrafeira vazia)`)
+      }
+      if (v.pbri > 0) linhas.push(`PBRI - ${fmt(v.pbri)}`)
+      linhas.push('')
+    }
+    return linhas.join('\n').trim()
+  }, [dataProg])
+
+  const copiarCD = useCallback((cd) => {
+    navigator.clipboard?.writeText(textoProgramacaoCD(cd))
+    setCopiado(cd.unidade_id)
+    setTimeout(() => setCopiado(null), 2000)
+  }, [textoProgramacaoCD])
 
   // unidade por codigo_ambev → casa com pedidos.codigo_fabrica / codigo_revenda
   const unidadeByAmbev = useMemo(() => {
@@ -932,13 +1071,55 @@ export default function AgenteMarcacao() {
           </>
         )}
         {aba === 'programacao' && (
-          <div className="bg-white rounded-2xl border border-cobeb-border p-10 text-center">
-            <div className="w-14 h-14 rounded-2xl bg-amber-100 flex items-center justify-center mx-auto mb-4">
-              <CalendarRange size={26} className="text-amber-600" />
+          <>
+            {/* Filtro de data */}
+            <div className="bg-white rounded-xl border border-cobeb-border p-2 flex flex-wrap items-center gap-2">
+              <CalendarRange size={15} className="text-emerald-600 ml-1" />
+              <select value={dataProg} onChange={(e) => setDataProg(e.target.value)}
+                className="border border-cobeb-border rounded-lg px-2 py-1 text-xs bg-white">
+                {datasProg.length === 0 && <option value="">—</option>}
+                {datasProg.map((d) => <option key={d} value={d}>{dtBR(d)}</option>)}
+              </select>
+              <button onClick={() => carregarProgramacao()} disabled={progLoading}
+                className="flex items-center gap-1.5 text-xs text-slate-500 hover:text-cobeb-navy border border-cobeb-border rounded-lg px-2 py-1 disabled:opacity-50">
+                <RefreshCw size={13} className={progLoading ? 'animate-spin' : ''} /> Atualizar
+              </button>
+              {programacao.semAgendamento > 0 && (
+                <span className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2 py-1">
+                  {programacao.semAgendamento} pedido(s) sem agendamento na aba Carros — não entram.
+                </span>
+              )}
             </div>
-            <p className="text-cobeb-text font-semibold text-sm">Programação de Puxada</p>
-            <p className="text-slate-500 text-xs mt-1">Em construção — em breve.</p>
-          </div>
+
+            {progErro && (
+              <div className="bg-red-50 border border-red-200 text-red-700 text-xs rounded-xl p-3 flex items-center gap-2">
+                <AlertCircle size={14} /> {progErro}
+              </div>
+            )}
+
+            {progLoading ? (
+              <div className="flex justify-center py-10"><div className="w-7 h-7 border-2 border-cobeb-navy border-t-transparent rounded-full animate-spin" /></div>
+            ) : programacao.cds.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-cobeb-border p-8 text-center text-slate-500 text-sm">
+                Nenhuma viagem agendada nesta data. Defina placa e horário dos pedidos na aba Carros.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                {programacao.cds.map((cd) => (
+                  <div key={cd.unidade_id} className="bg-white rounded-2xl border border-cobeb-border overflow-hidden flex flex-col">
+                    <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-cobeb-border bg-[#EBF5FF]">
+                      <p className="text-xs font-bold text-cobeb-navy truncate">PROGRAMAÇÃO DE PUXADA {cd.nome} {dtBR(dataProg)}</p>
+                      <button onClick={() => copiarCD(cd)}
+                        className="flex items-center gap-1 text-[11px] font-semibold rounded-lg px-2 py-1 shrink-0 bg-cobeb-navy text-white hover:bg-cobeb-navy/90">
+                        {copiado === cd.unidade_id ? <><Check size={12} /> Copiado</> : <><Copy size={12} /> Copiar</>}
+                      </button>
+                    </div>
+                    <pre className="text-[11px] leading-relaxed text-cobeb-text whitespace-pre-wrap font-sans px-3 py-2.5 overflow-x-auto">{textoProgramacaoCD(cd)}</pre>
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
         )}
       </main>
     </div>
