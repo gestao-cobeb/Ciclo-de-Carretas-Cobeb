@@ -186,6 +186,7 @@ export default function AgenteMarcacao() {
   const [progAgend, setProgAgend] = useState({})         // numero_pedido -> agendamento
   const [progCatalogo, setProgCatalogo] = useState({})   // cod_produto -> { embalagem, vasilhame, garrafeira }
   const [progRotulos, setProgRotulos] = useState({})     // embalagem normalizada -> rótulo
+  const [progChopp, setProgChopp] = useState({})         // cod_produto -> rótulo (chopp/barril keg, em cx)
   const [progMotoristas, setProgMotoristas] = useState({}) // id -> nome
   const [progLoading, setProgLoading] = useState(false)
   const [progErro, setProgErro] = useState(null)
@@ -359,12 +360,13 @@ export default function AgenteMarcacao() {
   const carregarProgramacao = useCallback(async () => {
     setProgLoading(true); setProgErro(null)
     try {
-      const [peds, cat, emb, mots] = await Promise.all([
+      const [peds, cat, emb, chp, mots] = await Promise.all([
         supabase.from('pedidos')
-          .select('numero_pedido, data_puxada, placa, fabrica, revenda, unidade_id, cod_produto, descricao, qtde_pallets, status')
+          .select('numero_pedido, data_puxada, placa, fabrica, revenda, unidade_id, cod_produto, descricao, qtde_pallets, qtde_skus, status')
           .order('data_puxada', { ascending: false }),
         supabase.from('produtos_catalogo').select('codigo, embalagem, vasilhame, garrafeira'),
         supabase.from('embalagens_giro').select('embalagem, rotulo'),
+        supabase.from('programacao_chopp').select('codigo, rotulo'),
         supabase.from('profiles').select('id, nome').eq('perfil', 'motorista').eq('ativo', true),
       ])
       if (peds.error) throw peds.error
@@ -372,6 +374,7 @@ export default function AgenteMarcacao() {
       setProgPedidos(lista)
       const cm = {}; (cat.data ?? []).forEach((c) => { cm[String(c.codigo)] = c }); setProgCatalogo(cm)
       const rm = {}; (emb.data ?? []).forEach((e) => { rm[normEmb(e.embalagem)] = e.rotulo }); setProgRotulos(rm)
+      const chm = {}; (chp.data ?? []).forEach((c) => { chm[String(c.codigo)] = c.rotulo }); setProgChopp(chm)
       const mm = {}; (mots.data ?? []).forEach((m) => { mm[m.id] = m.nome }); setProgMotoristas(mm)
       const nums = [...new Set(lista.map((p) => p.numero_pedido))]
       const ags = nums.length
@@ -426,7 +429,15 @@ export default function AgenteMarcacao() {
       }
       const v = viagens.get(key)
       v.pedidos.add(p.numero_pedido)
-      const prod = progCatalogo[String(p.cod_produto)] || {}
+      const codStr = String(p.cod_produto)
+      // Chopp (013 - BARRIL KEG): conta em CX (qtde_skus), rótulo por código, junto dos demais.
+      const choppRot = progChopp[codStr]
+      if (choppRot) {
+        if (!(choppRot in v.full) && !(choppRot in v.garrafeira)) v.rotulosOrder.push(choppRot)
+        v.full[choppRot] = (v.full[choppRot] || 0) + (Number(p.qtde_skus) || 0)
+        continue
+      }
+      const prod = progCatalogo[codStr] || {}
       const emb = prod.embalagem || ''
       const rotulo = progRotulos[normEmb(emb)] || emb || '(sem embalagem)'
       const pal = Number(p.qtde_pallets) || 0
@@ -452,7 +463,7 @@ export default function AgenteMarcacao() {
       }))
       .sort((x, y) => x.nome.localeCompare(y.nome))
     return { cds, semAgendamento }
-  }, [progPedidos, dataProg, progAgend, progCatalogo, progRotulos, progMotoristas, nomeCD])
+  }, [progPedidos, dataProg, progAgend, progCatalogo, progRotulos, progChopp, progMotoristas, nomeCD])
 
   // Texto final de um CD (título + viagens), pronto para colar no WhatsApp.
   const textoProgramacaoCD = useCallback((cd) => {

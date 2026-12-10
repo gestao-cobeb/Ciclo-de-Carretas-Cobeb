@@ -1041,6 +1041,116 @@ function EmbalagensGiro() {
   )
 }
 
+// Códigos de Chopp (família 013 - BARRIL KEG) para a Programação de Puxada. O
+// chopp conta em CX (não em palete) e o rótulo é por CÓDIGO (50L e 30L têm a
+// mesma embalagem, mas códigos diferentes). Ex.: 838 → 'BARRIL 50L'.
+function CodigosChopp() {
+  const { profile } = useAuth()
+  const [lista, setLista]       = useState([])
+  const [loading, setLoading]   = useState(true)
+  const [codigo, setCodigo]     = useState('')
+  const [rotulo, setRotulo]     = useState('')
+  const [descricao, setDescricao] = useState('')
+  const [salvando, setSalvando] = useState(false)
+  const [erro, setErro]         = useState('')
+
+  useEffect(() => { load() }, [])
+
+  async function load() {
+    setLoading(true)
+    const { data } = await supabase
+      .from('programacao_chopp')
+      .select('codigo, rotulo')
+      .order('rotulo')
+    setLista(data ?? [])
+    setLoading(false)
+  }
+
+  async function buscarDescricao(cod) {
+    const c = String(cod || '').trim()
+    if (!c) { setDescricao(''); return }
+    const { data } = await supabase.from('produtos_catalogo').select('descricao').eq('codigo', c).maybeSingle()
+    setDescricao(data?.descricao ?? '')
+  }
+
+  async function adicionar() {
+    const cod = codigo.trim(), rot = rotulo.trim()
+    if (!cod || !rot) return
+    setSalvando(true); setErro('')
+    const { error } = await supabase.from('programacao_chopp')
+      .upsert({ codigo: cod, rotulo: rot, criado_por: profile?.id ?? null }, { onConflict: 'codigo' })
+    setSalvando(false)
+    if (error) { setErro(error.message); return }
+    setCodigo(''); setRotulo(''); setDescricao('')
+    load()
+  }
+
+  async function excluir(cod) {
+    await supabase.from('programacao_chopp').delete().eq('codigo', cod)
+    setLista(prev => prev.filter(r => r.codigo !== cod))
+  }
+
+  return (
+    <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-5">
+      <div className="mb-4">
+        <p className="text-cobeb-text font-semibold text-sm">Códigos de Chopp (Barril Keg)</p>
+        <p className="text-slate-500 text-xs mt-0.5">Chopp (família <span className="font-mono">013 - BARRIL KEG</span>) conta em <b>cx</b>, não em palete. Cadastre o código do produto e o rótulo. Ex.: <span className="font-mono">838</span> → <span className="font-mono">BARRIL 50L</span>.</p>
+      </div>
+
+      {/* Adicionar */}
+      <div className="flex flex-col sm:flex-row gap-2 mb-2">
+        <input
+          type="text"
+          placeholder="Código. Ex: 838"
+          value={codigo}
+          onChange={e => setCodigo(e.target.value)}
+          onBlur={e => buscarDescricao(e.target.value)}
+          className="sm:w-32 text-sm border border-cobeb-border rounded-xl px-3 py-2 focus:outline-none focus:border-cobeb-blue transition-colors"
+        />
+        <input
+          type="text"
+          placeholder="Rótulo. Ex: BARRIL 50L"
+          value={rotulo}
+          onChange={e => setRotulo(e.target.value)}
+          onKeyDown={e => e.key === 'Enter' && adicionar()}
+          className="flex-1 text-sm border border-cobeb-border rounded-xl px-3 py-2 focus:outline-none focus:border-cobeb-blue transition-colors"
+        />
+        <button
+          onClick={adicionar}
+          disabled={salvando || !codigo.trim() || !rotulo.trim()}
+          className="px-4 py-2 bg-cobeb-navy hover:bg-cobeb-blue disabled:opacity-40 text-white text-sm font-semibold rounded-xl transition-colors flex items-center gap-1.5 justify-center">
+          <Plus size={14} /> Adicionar
+        </button>
+      </div>
+      {descricao && <p className="text-slate-500 text-xs mb-3">Produto: {descricao}</p>}
+      {erro && <p className="text-red-500 text-xs mb-3">{erro}</p>}
+
+      {loading ? (
+        <div className="flex justify-center py-6">
+          <div className="w-5 h-5 border-2 border-cobeb-navy border-t-transparent rounded-full animate-spin" />
+        </div>
+      ) : lista.length === 0 ? (
+        <p className="text-slate-400 text-sm text-center py-4">Nenhum código de chopp cadastrado.</p>
+      ) : (
+        <div className="space-y-2">
+          {lista.map(r => (
+            <div key={r.codigo} className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl border border-cobeb-border bg-[#EBF5FF]/50">
+              <span className="text-sm font-mono text-slate-500 shrink-0">{r.codigo}</span>
+              <span className="text-sm text-cobeb-text flex-1 truncate text-right">{r.rotulo}</span>
+              <button
+                onClick={() => excluir(r.codigo)}
+                className="text-slate-400 hover:text-red-600 transition-colors shrink-0 p-1"
+                title="Excluir">
+                <Trash2 size={16} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function Metas() {
   return (
     <div className="px-5 py-4 max-w-2xl space-y-5">
@@ -1086,6 +1196,7 @@ export default function Metas() {
         <p className="text-cobeb-text font-semibold text-sm">Programação de Puxada</p>
       </div>
       <EmbalagensGiro />
+      <CodigosChopp />
     </div>
   )
 }
