@@ -356,6 +356,12 @@ export default function Importacao() {
         if (error) throw error
       }
 
+      // Importou pedidos → a última data de puxada pode ter avançado. Recalcula a
+      // janela (últimos 7 dias) e apaga os agendamentos/placas dos cards da aba
+      // Carros que ficaram para trás, para a tabela não acumular. Best-effort:
+      // não trava a importação se a função faltar no banco.
+      try { await supabase.rpc('limpar_ordem_coleta_agendamento') } catch { /* segue */ }
+
       let viagensAlteradas = []
       if (viagensAlteradasIds.size) {
         // .in() em lotes (igual aos irmãos acima): muitos ids numa só URL
