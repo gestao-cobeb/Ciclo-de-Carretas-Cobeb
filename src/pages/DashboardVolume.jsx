@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useMemo } from 'react'
 import { ChevronLeft, ChevronRight, ChevronDown, AlertTriangle, TrendingUp, TrendingDown, Truck } from 'lucide-react'
 import DashboardLayout from '../components/DashboardLayout'
 import { supabase } from '../lib/supabase'
+import { fetchInChunks } from '../lib/dbChunk'
 
 // ── Segmentos folha (onde o HL cai depois da classificação) ───────────────────
 const SEGMENTOS_FOLHA = [
@@ -750,15 +751,26 @@ export default function DashboardVolume() {
       Object.keys(grpPlt).forEach(g => { if (grpPlt[g] > 0) perSeg[g] = grpHL[g] / grpPlt[g] })
       setHlPerPalletSeg(perSeg)
 
-      // Acumulado do mês / D-1: só volume vinculado a viagem (ou realizado manual),
-      // e NUNCA cancelado nem furo. O guard de cancelado é essencial: na
-      // substituição de produto (sql/060) o item original vira 'cancelado' mas
-      // MANTÉM o viagem_id, e o substituto entra com o mesmo viagem_id — sem este
-      // filtro os dois seriam contados e o volume dobraria em cada substituição.
-      // Furo também sai explícito (já fica com viagem_id nulo, mas deixar no claro).
+      // Status das viagens vinculadas — o acumulado conta só viagem CONCLUÍDA
+      // (igual ao acompanhamento da companhia). Buscado em lotes: centenas de
+      // UUIDs numa só URL estouram ~24KB → HTTP 400 engolido pelo supabase-js.
+      const vIds = [...new Set(pedsAll.map(p => p.viagem_id).filter(Boolean))]
+      const viagemStatus = {}
+      if (vIds.length) {
+        const vs = await fetchInChunks(vIds, chunk =>
+          supabase.from('viagens').select('id, status').in('id', chunk))
+        vs.forEach(v => { viagemStatus[v.id] = v.status })
+      }
+
+      // Acumulado do mês / D-1: SÓ viagem concluída. Exclui, de propósito:
+      //   - 'aguardando_conferencia' (chegou mas ainda não conferido)
+      //   - 'realizado' manual (vínculo do admin, sem viagem no sistema)
+      //   - cancelado/furo e o cancelado-com-viagem da substituição (sql/060,
+      //     que mantém viagem_id no original — contaria volume dobrado).
+      // Assim o "Real" bate com o volume concluído da companhia.
       pedsRealRef.current = pedsAll.filter(p =>
         p.status !== 'cancelado' && p.status !== 'furo' &&
-        (p.viagem_id != null || p.status === 'realizado'))
+        p.viagem_id != null && viagemStatus[p.viagem_id] === 'concluida')
       // D0 ("marcado no dia") considera TODO o volume puxado hoje, vinculado ou
       // não — a viagem ainda será feita. Exclui cancelado e furo (furo não vira
       // volume). O acumulado do mês e o D-1 só contam vinculado/realizado.
