@@ -8,7 +8,7 @@ import { useAuth } from '../contexts/AuthContext'
 import { supabase } from '../lib/supabase'
 import { fetchInChunks } from '../lib/dbChunk'
 import { carregarDadosMarcacao, carregarMarcacaoValidacao } from '../lib/marcacao/loader'
-import { sugerirPuxadaDiaria, validarMarcacao } from '../lib/marcacao/calculo'
+import { sugerirPuxadaDiaria, validarMarcacao, LEAD_TIME_DIAS } from '../lib/marcacao/calculo'
 import { gerarOrdemColetaPdf } from '../lib/ordemColetaPdf'
 
 // Gera os horários de islote a partir do intervalo (min). 60 → 00:00-01:00 …
@@ -29,14 +29,14 @@ const fmt = (n) => Number(n ?? 0).toLocaleString('pt-BR', { maximumFractionDigit
 const nd = (v) => (v == null || v >= 999 ? '—' : fmt(v))   // dias
 const nc = (v) => (v == null ? '—' : fmt(v))                // caixas
 
-// Cor da cobertura (dias) vs política. Folga de 2 dias (lead time): dá atenção
-// antes de chegar no limite. azul=excesso · vermelho=perto do mín · amarelo=perto
-// do obj · verde=saudável.
+// Cor da cobertura (dias) vs política. Folga = lead time (LEAD_TIME_DIAS, hoje D+3):
+// dá atenção antes de chegar no limite. azul=excesso · vermelho=perto do mín ·
+// amarelo=perto do obj · verde=saudável.
 function corDias(dias, min, obj, max) {
   if (dias == null || dias >= 999) return 'text-slate-500'
   if (max != null && max < 999 && dias > max) return 'bg-blue-100 text-blue-700 font-semibold'
-  if (dias <= (min ?? 0) + 2) return 'bg-red-100 text-red-700 font-semibold'
-  if (dias <= (obj ?? 7) + 2) return 'bg-amber-100 text-amber-700 font-semibold'
+  if (dias <= (min ?? 0) + LEAD_TIME_DIAS) return 'bg-red-100 text-red-700 font-semibold'
+  if (dias <= (obj ?? 7) + LEAD_TIME_DIAS) return 'bg-amber-100 text-amber-700 font-semibold'
   return 'bg-emerald-100 text-emerald-700 font-semibold'
 }
 
