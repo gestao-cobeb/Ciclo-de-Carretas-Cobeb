@@ -25,6 +25,17 @@ function addDays(isoDate, n) {
   return d.toISOString().split('T')[0]
 }
 
+// Rótulo/cor por status da viagem — espelha o StatusBadge da Dashboard Comercial
+// (Saída → Em Rota → Fábrica → Retornando → Chegou). "Chegou" = último estado.
+const VIAGEM_STATUS_CFG = {
+  iniciada:               { label: 'Saída',      color: 'text-slate-500'  },
+  em_transito:            { label: 'Em Rota',    color: 'text-purple-600' },
+  na_fabrica:             { label: 'Fábrica',    color: 'text-blue-600'   },
+  retornando:             { label: 'Retornando', color: 'text-amber-600'  },
+  aguardando_conferencia: { label: 'Chegou',     color: 'text-green-600'  },
+  concluida:              { label: 'Chegou',     color: 'text-green-600'  },
+}
+
 // ── component ─────────────────────────────────────────────────────────────────
 
 export default function Pedidos() {
@@ -51,6 +62,9 @@ export default function Pedidos() {
 
   // ação (furo ou realizado)
   const [showAcaoModal, setShowAcaoModal] = useState(null)
+
+  // furo em card JÁ vinculado pelo motorista (cancela a viagem + marca furo)
+  const [showFuroVinculado, setShowFuroVinculado] = useState(null)
 
   // vincular a viagem em trânsito
   const [showVincularViagem,  setShowVincularViagem]  = useState(null)
@@ -209,6 +223,41 @@ export default function Pedidos() {
       .in('id', ids)
     setMarcandoRealizado(prev => { const n = new Set(prev); n.delete(key); return n })
     if (error) alert('Erro: ' + error.message)
+    else loadData()
+  }
+
+  // Furo num pedido JÁ vinculado: o motorista vinculou mas não realizou a viagem.
+  // Cancela a viagem (libera todos os pedidos dela — só é possível antes da fábrica)
+  // e então marca os itens deste pedido como furo. Dois passos: se o cancelamento
+  // falhar, NÃO marca furo (evita pedido furo com viagem ainda ativa no banco).
+  async function marcarFuroVinculado(grupo) {
+    const key = grupo.key
+    setMarcandoFuro(prev => new Set([...prev, key]))
+
+    // 1) cancela a viagem vinculada
+    const { error: errDesv } = await supabase.rpc('admin_desvincular_viagem', {
+      p_viagem_id: grupo.viagem_id,
+    })
+    if (errDesv) {
+      setMarcandoFuro(prev => { const n = new Set(prev); n.delete(key); return n })
+      setShowFuroVinculado(null)
+      if (errDesv.message?.includes('VINCULO_FABRICA')) {
+        alert('A viagem já chegou à fábrica e não pode ser cancelada — não dá para marcar furo.')
+      } else {
+        alert('Erro ao cancelar viagem: ' + errDesv.message)
+      }
+      return
+    }
+
+    // 2) marca os itens deste pedido como furo
+    const ids = grupo.itens.filter(i => i.status !== 'cancelado').map(i => i.id)
+    const { error } = await supabase
+      .from('pedidos')
+      .update({ status: 'furo', furo_marcado_em: new Date().toISOString(), furo_marcado_por: meProfile?.id })
+      .in('id', ids)
+    setMarcandoFuro(prev => { const n = new Set(prev); n.delete(key); return n })
+    setShowFuroVinculado(null)
+    if (error) alert('Erro ao marcar furo: ' + error.message)
     else loadData()
   }
 
@@ -440,6 +489,8 @@ export default function Pedidos() {
               const ehFuro      = g.itens.some(i => i.status === 'furo')
               const ehRealizado = !g.viagem_id && g.itens.some(i => i.status === 'realizado')
               const isPast      = g.data_puxada < isoToday()
+              const chegou      = g.viagem_status === 'aguardando_conferencia' || g.viagem_status === 'concluida'
+              const viagemCfg   = VIAGEM_STATUS_CFG[g.viagem_status] ?? VIAGEM_STATUS_CFG.iniciada
 
               // pedido pendente do dia atual ou anterior: admin pode registrar situação
               const elegivelAcao = isAdminTotal && !vinculado && !ehFuro && !ehRealizado
@@ -510,18 +561,31 @@ export default function Pedidos() {
                           </>
                         ) : vinculado ? (
                           <>
-                            <CheckCircle size={14} className="text-green-400 shrink-0" />
-                            <span className="text-green-400 text-[10px] font-semibold whitespace-nowrap">Vinculado</span>
+                            {chegou
+                              ? <CheckCircle size={14} className="text-green-600 shrink-0" />
+                              : <Truck size={13} className={`${viagemCfg.color} shrink-0`} />}
+                            <span className={`${viagemCfg.color} text-[10px] font-semibold whitespace-nowrap`}>{viagemCfg.label}</span>
                             {podeDesvincular && (
-                              <span
-                                role="button"
-                                tabIndex={0}
-                                title="Desvincular viagem"
-                                onClick={e => { e.stopPropagation(); setShowConfirmDesvincular(g) }}
-                                className="ml-0.5 cursor-pointer text-slate-400 hover:text-red-400 transition-colors leading-none"
-                              >
-                                <Unlink2 size={10} />
-                              </span>
+                              <>
+                                <span
+                                  role="button"
+                                  tabIndex={0}
+                                  title="Desvincular viagem"
+                                  onClick={e => { e.stopPropagation(); setShowConfirmDesvincular(g) }}
+                                  className="ml-0.5 cursor-pointer text-slate-400 hover:text-red-400 transition-colors leading-none"
+                                >
+                                  <Unlink2 size={10} />
+                                </span>
+                                <span
+                                  role="button"
+                                  tabIndex={0}
+                                  title="Marcar furo (cancela a viagem)"
+                                  onClick={e => { e.stopPropagation(); setShowFuroVinculado(g) }}
+                                  className="cursor-pointer text-slate-400 hover:text-red-500 transition-colors leading-none"
+                                >
+                                  <AlertTriangle size={10} />
+                                </span>
+                              </>
                             )}
                           </>
                         ) : ehRealizado ? (
@@ -812,6 +876,16 @@ export default function Pedidos() {
         />
       )}
 
+      {/* ── Modal: furo em card já vinculado (cancela a viagem) ── */}
+      {showFuroVinculado && (
+        <ModalFuroVinculado
+          grupo={showFuroVinculado}
+          processando={marcandoFuro.has(showFuroVinculado.key)}
+          onConfirmar={() => marcarFuroVinculado(showFuroVinculado)}
+          onCancelar={() => setShowFuroVinculado(null)}
+        />
+      )}
+
       {/* ── Modal: selecionar viagem em trânsito ── */}
       {showVincularViagem && (
         <ModalSelecionarViagem
@@ -869,6 +943,57 @@ function ModalConfirmDesvincular({ grupo, desvinculando, onConfirmar, onCancelar
             {desvinculando
               ? <><div className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" />Desvinculando...</>
               : <><Unlink2 size={16} />Confirmar desvinculação</>}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ── Modal: furo em card já vinculado (cancela a viagem + marca furo) ──────────
+
+function ModalFuroVinculado({ grupo, processando, onConfirmar, onCancelar }) {
+  return (
+    <div className="fixed inset-0 bg-black/70 z-50 flex items-end">
+      <div className="w-full max-w-lg mx-auto bg-white rounded-t-3xl p-6 space-y-5">
+        <div className="w-10 h-1 bg-cobeb-border rounded-full mx-auto" />
+
+        <div className="flex items-start gap-3">
+          <div className="w-10 h-10 rounded-2xl bg-red-500/10 flex items-center justify-center shrink-0">
+            <AlertTriangle size={18} className="text-red-500" />
+          </div>
+          <div>
+            <p className="text-cobeb-text font-semibold text-base">Marcar furo no pedido #{grupo.numero_pedido}?</p>
+            <p className="text-slate-500 text-sm mt-1">
+              O motorista vinculou a viagem mas não a realizou. A viagem será cancelada
+              (ele volta à tela de nova viagem) e o pedido será marcado como furo.
+            </p>
+          </div>
+        </div>
+
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3">
+          <p className="text-amber-700 text-xs font-semibold">Esta ação não pode ser desfeita.</p>
+          <p className="text-amber-600 text-xs mt-0.5">
+            Se a viagem levar outros pedidos, todos serão liberados. Só é possível enquanto a viagem não chegou à fábrica.
+          </p>
+        </div>
+
+        <div className="flex gap-3">
+          <button
+            onClick={onCancelar}
+            disabled={processando}
+            className="flex-1 bg-[#EBF5FF] border border-cobeb-border text-slate-400 font-semibold py-4 rounded-2xl text-sm disabled:opacity-50"
+          >
+            Cancelar
+          </button>
+          <button
+            onClick={onConfirmar}
+            disabled={processando}
+            className="flex-1 bg-red-500 hover:bg-red-600 disabled:opacity-50 text-white font-semibold py-4 rounded-2xl text-sm transition-colors flex items-center justify-center gap-2"
+          >
+            {processando
+              ? <><div className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" />Processando...</>
+              : <><AlertTriangle size={16} />Confirmar furo</>}
           </button>
         </div>
       </div>
