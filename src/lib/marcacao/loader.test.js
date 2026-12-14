@@ -114,10 +114,10 @@ test('carregar: dados carregados alimentam o motor corretamente', async () => {
   const dados = await carregarDadosMarcacao(fakeSupabase(TABELAS), { unidadeId: 'U1', mesAtual: 12 })
   const sug = sugerirPuxadaDiaria(dados, { hoje: new Date(2026, 11, 4) })
   assert.equal(sug.length, 1)
-  // estoque 30, venda 10 → estReceb=10 (1d); hlParaObj=70-10=60 → ceil(60/7)=9
-  assert.equal(sug[0].paletes_sugeridos, 9)
+  // estoque 30, venda 10 → estReceb=max(0,30-10×3)=0 (0d); hlParaObj=70-0=70 → ceil(70/7)=10
+  assert.equal(sug[0].paletes_sugeridos, 10)
   assert.equal(sug[0].cesta_foco, true)      // sku 1 está no stockout
-  assert.equal(sug[0].urgencia, 'ALTO')
+  assert.equal(sug[0].urgencia, 'CRÍTICO')  // zera no recebimento (D+3)
   assert.equal(sug[0].tem_demanda, true)     // vw_marc_demanda_mes traz 120
   assert.equal(sug[0].demanda_mes, 120)
 })

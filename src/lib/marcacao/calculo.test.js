@@ -3,7 +3,7 @@
  * Portados de tests/test_stock_calculator.py (AGENTE DE PUXADA), em HL/paletes.
  *
  * Cenário-base: hpp = 7 HL/palete (obj_hl=70, obj_pl=10); venda = 10 HL/dia;
- * política min=3 obj=7 max=14; LEAD_TIME=2.
+ * política min=3 obj=7 max=14; LEAD_TIME=3 (D+3).
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -69,13 +69,27 @@ test('sazonalidade fora da janela não entra', () => {
 })
 
 // ─── sugerirPuxadaDiaria ────────────────────────────────────────────────────
-test('produto abaixo do objetivo → sugere e urgência ALTO', () => {
+test('produto abaixo do objetivo → sugere e urgência CRÍTICO (zera no recebimento)', () => {
   const r = sugerirPuxadaDiaria(dados({ estoque: [estoque(30)], politica: [pol()] }), { hoje: HOJE })
   assert.equal(r.length, 1)
-  // estReceb = 30 - 10*2 = 10 (1 dia); hlParaObj = 70-10 = 60 → ceil(60/7)=9
-  assert.equal(r[0].paletes_sugeridos, 9)
-  assert.equal(r[0].dias_no_recebimento, 1)
-  assert.equal(r[0].urgencia, 'ALTO') // 1 < min(3)
+  // estReceb = max(0, 30 - 10*3) = 0 (0 dia); hlParaObj = 70-0 = 70 → ceil(70/7)=10
+  assert.equal(r[0].paletes_sugeridos, 10)
+  assert.equal(r[0].dias_no_recebimento, 0)
+  assert.equal(r[0].urgencia, 'CRÍTICO') // diasReceb <= 0
+})
+
+test('lead time D+3: estoque no recebimento = estoque c/ D0/D1 − venda/dia × 3 → ALTO', () => {
+  const r = sugerirPuxadaDiaria(dados({
+    estoque: [estoque(30)], politica: [pol()],
+    d0d1: [{ unidade_id: 'U1', sku: 1, data_marcacao: addDias(0), qtd_paletes: 2, qtd_caixas: 0 }],
+  }), { hoje: HOJE })
+  // estoque c/ D0/D1 = 30 + 2×7 = 44 (4,4 dias); estReceb = 44 - 10×3 = 14 (1,4 dia)
+  // hlParaObj = 70-14 = 56 → ceil(56/7)=8; maxSafe = 140-14 = 126 → floor=18 → 8
+  assert.equal(r[0].lead_time_dias, 3)
+  assert.equal(r[0].dias_com_d01, 4.4)
+  assert.equal(r[0].dias_no_recebimento, 1.4)
+  assert.equal(r[0].paletes_sugeridos, 8)
+  assert.equal(r[0].urgencia, 'ALTO') // 1,4 < min(3)
 })
 
 test('paletes: usa a venda PONDERADA como base (não a do Painel)', () => {
@@ -86,7 +100,7 @@ test('paletes: usa a venda PONDERADA como base (não a do Painel)', () => {
     vendaPonderada: [{ unidade_id: 'U1', sku: 1, venda_ponderada_dia: 40 }], // 40cx×0,5 = 20 HL/dia
   })
   const r = sugerirPuxadaDiaria(d, { hoje: HOJE })
-  // base=20 HL/dia → estReceb=max(0,30-40)=0 → hlParaObj=7×20=140 → ceil(140/7)=20
+  // base=20 HL/dia → estReceb=max(0,30-60)=0 → hlParaObj=7×20=140 → ceil(140/7)=20
   assert.equal(r[0].base_venda, 'ponderada')
   assert.equal(r[0].paletes_sugeridos, 20)
 })
@@ -100,13 +114,13 @@ test('base: ponderada abaixo de 2cx → usa a venda do Painel', () => {
   })
   const r = sugerirPuxadaDiaria(d, { hoje: HOJE })
   assert.equal(r[0].base_venda, 'painel')
-  assert.equal(r[0].paletes_sugeridos, 9)
+  assert.equal(r[0].paletes_sugeridos, 10)             // base Painel 10 HL/dia: estReceb 0 → ceil(70/7)
 })
 
 test('paletes: necessidade menor que 1 palete → marca 1', () => {
-  // estoque 88, venda 10 → estReceb 68; obj=7 (hlParaObj=2), max=7.1 (maxSafe=3); hpp=7
+  // estoque 98, venda 10 → estReceb 68 (98-10×3); obj=7 (hlParaObj=2), max=7.1 (maxSafe=3); hpp=7
   // rawSug = min(2/7, 3/7) = 0,286 → regra sub-1 → 1
-  const d = dados({ estoque: [estoque(88, 10)], politica: [pol({ obj_dias: 7, max_dias: 7.1 })] })
+  const d = dados({ estoque: [estoque(98, 10)], politica: [pol({ obj_dias: 7, max_dias: 7.1 })] })
   const r = sugerirPuxadaDiaria(d, { hoje: HOJE })
   assert.equal(r[0].paletes_sugeridos, 1)
 })
@@ -120,7 +134,7 @@ test('paletes: ponderada zero → cai pra venda do Painel', () => {
   })
   const r = sugerirPuxadaDiaria(d, { hoje: HOJE })
   assert.equal(r[0].base_venda, 'painel')
-  assert.equal(r[0].paletes_sugeridos, 9)               // base Painel 10 HL/dia
+  assert.equal(r[0].paletes_sugeridos, 10)              // base Painel 10 HL/dia: estReceb 0 → ceil(70/7)
 })
 
 test('produto acima do objetivo → sem sugestão, OK', () => {
@@ -195,7 +209,7 @@ test('D0/D1 cobre o gap → zera a sugestão', () => {
     estoque: [estoque(10)], politica: [pol()],
     d0d1: [{ unidade_id: 'U1', sku: 1, data_marcacao: addDias(0), qtd_paletes: 20, qtd_caixas: 0 }],
   }), { hoje: HOJE })
-  // +20 pal × 7 = 140 HL; estReceb = 10+140-20 = 130 (13 dias > obj) → sem sugestão
+  // +20 pal × 7 = 140 HL; estReceb = 10+140-30 = 120 (12 dias > obj) → sem sugestão
   assert.equal(r[0].paletes_sugeridos, 0)
   assert.equal(r[0].marcacao_d01_paletes, 20)
   assert.equal(r[0].urgencia, 'OK')
@@ -240,9 +254,9 @@ test('venda acordada: reserva grande PUXA ACIMA do máximo (fura o teto)', () =>
     solComercial: [{ unidade_id: 'U1', sku: 1, quantidade_paletes: 100, status: 'PENDENTE' }],
     demandaMes: [{ unidade_id: 'U1', sku: 1, demanda: 50 }],
   }), { hoje: HOJE })
-  // estRecebFisico = 140-20 = 120; hlParaObj = 70+700-120 = 650 → ceil(650/7)=93
-  //                  maxSafe  = 140+700-120 = 720 → floor(720/7)=102 → min=93
-  assert.equal(r[0].paletes_sugeridos, 93)       // muito acima dos 20 plt do máximo
+  // estRecebFisico = 140-30 = 110; hlParaObj = 70+700-110 = 660 → ceil(660/7)=95
+  //                  maxSafe  = 140+700-110 = 730 → floor(730/7)=104 → min=95
+  assert.equal(r[0].paletes_sugeridos, 95)       // muito acima dos 20 plt do máximo
   assert.equal(r[0].sol_comercial_pl, 100)       // reserva exposta na linha
   assert.equal(r[0].urgencia, 'CRÍTICO')         // comprometido não cabe no estoque
 })
@@ -255,7 +269,7 @@ test('venda acordada: estoque já cobre reserva + objetivo → não puxa (só o 
     solComercial: [{ unidade_id: 'U1', sku: 1, quantidade_paletes: 2, status: 'PENDENTE' }],
     demandaMes: [{ unidade_id: 'U1', sku: 1, demanda: 50 }],
   }), { hoje: HOJE })
-  // estRecebFisico = 200-20 = 180; hlParaObj = 70+14-180 < 0 → 0
+  // estRecebFisico = 200-30 = 170; hlParaObj = 70+14-170 < 0 → 0
   assert.equal(r[0].paletes_sugeridos, 0)
 })
 
@@ -388,7 +402,7 @@ test('simular: SKU inexistente → erro', () => {
   assert.ok(r.erro)
 })
 
-test('LEAD_TIME_DIAS é 2', () => assert.equal(LEAD_TIME_DIAS, 2))
+test('LEAD_TIME_DIAS é 3 (D+3)', () => assert.equal(LEAD_TIME_DIAS, 3))
 
 test('montarCarros: empacota por fábrica/CD respeitando a capacidade', () => {
   const sug = [

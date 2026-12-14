@@ -27,7 +27,9 @@
  *   stockout:     [{ sku, categoria }]                                       (pe_stockout)
  */
 
-export const LEAD_TIME_DIAS = 2
+// D+3: decisão do Lucas (diagnóstico da puxada, 14/12/2026). A cor da cobertura na
+// tela de Marcação (corDias) usa esta mesma constante como folga.
+export const LEAD_TIME_DIAS = 3
 
 // ─── utils ────────────────────────────────────────────────────────────────────
 const r1 = (n) => Math.round(n * 10) / 10
