@@ -750,11 +750,19 @@ export default function DashboardVolume() {
       Object.keys(grpPlt).forEach(g => { if (grpPlt[g] > 0) perSeg[g] = grpHL[g] / grpPlt[g] })
       setHlPerPalletSeg(perSeg)
 
-      pedsRealRef.current = pedsAll.filter(p => p.viagem_id != null || p.status === 'realizado')
+      // Acumulado do mês / D-1: só volume vinculado a viagem (ou realizado manual),
+      // e NUNCA cancelado nem furo. O guard de cancelado é essencial: na
+      // substituição de produto (sql/060) o item original vira 'cancelado' mas
+      // MANTÉM o viagem_id, e o substituto entra com o mesmo viagem_id — sem este
+      // filtro os dois seriam contados e o volume dobraria em cada substituição.
+      // Furo também sai explícito (já fica com viagem_id nulo, mas deixar no claro).
+      pedsRealRef.current = pedsAll.filter(p =>
+        p.status !== 'cancelado' && p.status !== 'furo' &&
+        (p.viagem_id != null || p.status === 'realizado'))
       // D0 ("marcado no dia") considera TODO o volume puxado hoje, vinculado ou
-      // não — a viagem ainda será feita. Só exclui cancelado. O acumulado do mês
-      // e o D-1 continuam só com vinculado/realizado (pedsRealRef).
-      pedsAllRef.current  = pedsAll.filter(p => p.status !== 'cancelado')
+      // não — a viagem ainda será feita. Exclui cancelado e furo (furo não vira
+      // volume). O acumulado do mês e o D-1 só contam vinculado/realizado.
+      pedsAllRef.current  = pedsAll.filter(p => p.status !== 'cancelado' && p.status !== 'furo')
       catMapRef.current   = catMap
       computeHl(filtroUnidade)
       setLoading(false)
