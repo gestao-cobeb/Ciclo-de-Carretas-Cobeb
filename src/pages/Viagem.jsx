@@ -395,11 +395,22 @@ export default function Viagem() {
     let dbOk = false
     if (isOnline) {
       dbOk = await tryDB()
+      // Falha silenciosa clássica de voltar do background: a sessão ainda está se
+      // renovando, `auth.uid()` vem nulo e a RLS (motorista_id = auth.uid()) filtra
+      // o UPDATE para 0 linhas SEM erro — o motorista via "estado inesperado" com
+      // 4G perfeito, e só fechar/reabrir o app (que recria a sessão) resolvia.
+      // Antes de desistir, força a renovação do token e tenta MAIS UMA vez. A
+      // guarda de 0 linhas segue de pé: só avança se o retry realmente gravar.
+      if (!dbOk && etapa.requireNF) {
+        try { await supabase.auth.refreshSession() } catch { /* sem sessão/rede: cai no erro abaixo */ }
+        dbOk = await tryDB()
+      }
       if (dbOk) {
         setViagemAtiva(updated); cacheViagem(updated)
       } else if (etapa.requireNF) {
-        // Online, mas o UPDATE não alterou a viagem (estado inesperado / trava do
-        // banco). NÃO avança e NÃO cria portaria — evita a portaria órfã.
+        // Online, mas o UPDATE não alterou a viagem mesmo após renovar a sessão
+        // (estado inesperado / trava do banco). NÃO avança e NÃO cria portaria —
+        // evita a portaria órfã.
         alert('Não foi possível registrar a Chegada na Revenda: a viagem não está no estado esperado. Atualize o app e tente novamente; se continuar, avise o suporte.')
         return
       } else {
