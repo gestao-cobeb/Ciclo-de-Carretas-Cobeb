@@ -1,5 +1,5 @@
 // Versão atual do APK — manter sincronizado com android/app/build.gradle (versionName)
-export const VERSAO_APP = '1.0.41'
+export const VERSAO_APP = '1.0.42'
 
 // Endereço PERMANENTE do APK mais novo: o nome do arquivo é fixo em toda release
 // (`cobeb-ciclo.apk`, ver build-apk.yml), então este link nunca fica velho.
