@@ -15,6 +15,7 @@ export default function ModalAgendamento({ unidades, onConfirmar, onCancelar, un
   const [vagasUsadas, setVagasUsadas] = useState({})
   const [carregando, setCarregando] = useState(false)
   const [confirmando, setConfirmando] = useState(false)
+  const [erroCarregar, setErroCarregar] = useState(false)
 
   function calcTipoDia(dateStr) {
     const dow = new Date(dateStr + 'T12:00:00').getDay()
@@ -27,13 +28,31 @@ export default function ModalAgendamento({ unidades, onConfirmar, onCancelar, un
     const tipo = calcTipoDia(date)
     setTipoDia(tipo)
     setCarregando(true)
+    setErroCarregar(false)
 
-    const { data: rows } = await supabase
+    const buscarGrade = () => supabase
       .from('grade_horarios')
       .select('id, bloco, status, motivo_criticidade, vagas, revenda_id')
       .eq('revenda_id', revenda.id)
       .eq('tipo_dia', tipo)
       .order('bloco')
+
+    let { data: rows, error } = await buscarGrade()
+    // Mesmo defeito da Chegada na Revenda: ao voltar do background a sessão ainda
+    // está renovando e o SELECT vem com 401 ou cai para 'anon' (0 linhas) — a
+    // lista de horários sumia SEM aviso (o erro era engolido com `const { data }`).
+    // Renova o token e tenta de novo UMA vez antes de concluir "não há horários".
+    if (error || !rows || rows.length === 0) {
+      try { await supabase.auth.refreshSession() } catch { /* sem sessão/rede: trata abaixo */ }
+      ;({ data: rows, error } = await buscarGrade())
+    }
+
+    if (error) {
+      // Falha real mesmo após renovar: avisa em vez de mentir "sem horários".
+      setBlocos([]); setVagasUsadas({}); setErroCarregar(true)
+      setCarregando(false); setStep('blocos')
+      return
+    }
 
     const disponiveis = (rows ?? []).filter(r => r.motivo_criticidade !== 'SEM ESCALA')
 
@@ -154,7 +173,21 @@ export default function ModalAgendamento({ unidades, onConfirmar, onCancelar, un
                 <ChevronLeft size={13} />Alterar data
               </button>
 
-              {blocos.length === 0 && !carregando && (
+              {erroCarregar ? (
+                <div className="text-center py-6 space-y-3">
+                  <p className="text-red-500 text-sm max-w-xs mx-auto">
+                    Não foi possível carregar os horários agora. Verifique a conexão e tente de novo.
+                  </p>
+                  <button
+                    onClick={() => carregarBlocos(revendaSel, dataSel)}
+                    disabled={carregando}
+                    className="bg-cobeb-navy hover:bg-cobeb-blue disabled:opacity-50 text-white font-semibold px-5 py-2.5 rounded-xl text-sm transition-colors inline-flex items-center gap-2">
+                    {carregando
+                      ? <><div className="w-4 h-4 border-2 border-white/40 border-t-white rounded-full animate-spin" />Carregando...</>
+                      : 'Tentar de novo'}
+                  </button>
+                </div>
+              ) : blocos.length === 0 && !carregando && (
                 <p className="text-slate-400 text-sm text-center py-6">Nenhum horário disponível para essa data na grade.</p>
               )}
 
