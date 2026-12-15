@@ -762,15 +762,18 @@ export default function DashboardVolume() {
         vs.forEach(v => { viagemStatus[v.id] = v.status })
       }
 
-      // Acumulado do mês / D-1: SÓ viagem concluída. Exclui, de propósito:
-      //   - 'aguardando_conferencia' (chegou mas ainda não conferido)
-      //   - 'realizado' manual (vínculo do admin, sem viagem no sistema)
-      //   - cancelado/furo e o cancelado-com-viagem da substituição (sql/060,
-      //     que mantém viagem_id no original — contaria volume dobrado).
-      // Assim o "Real" bate com o volume concluído da companhia.
+      // Acumulado do mês / D-1 conta o volume efetivamente ENTREGUE:
+      //   - viagem CONCLUÍDA (fluxo normal do motorista), e
+      //   - 'realizado' = vínculo MANUAL do admin na guia Pedidos ("Vincular como
+      //     realizado"): a viagem foi feita de verdade, só não ficou registrada
+      //     como viagem no sistema. É volume real e deve entrar no Real.
+      // Exclui, de propósito: 'aguardando_conferencia' (chegou mas não conferido),
+      // cancelado/furo e o cancelado-com-viagem da substituição (sql/060, que
+      // mantém viagem_id no original — contaria volume dobrado).
       pedsRealRef.current = pedsAll.filter(p =>
         p.status !== 'cancelado' && p.status !== 'furo' &&
-        p.viagem_id != null && viagemStatus[p.viagem_id] === 'concluida')
+        ((p.viagem_id != null && viagemStatus[p.viagem_id] === 'concluida')
+          || p.status === 'realizado'))
       // D0 ("marcado no dia") considera TODO o volume puxado hoje, vinculado ou
       // não — a viagem ainda será feita. Exclui cancelado e furo (furo não vira
       // volume). O acumulado do mês e o D-1 só contam vinculado/realizado.
