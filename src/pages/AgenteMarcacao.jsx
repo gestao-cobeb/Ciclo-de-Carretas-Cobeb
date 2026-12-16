@@ -29,6 +29,24 @@ const fmt = (n) => Number(n ?? 0).toLocaleString('pt-BR', { maximumFractionDigit
 const nd = (v) => (v == null || v >= 999 ? '—' : fmt(v))   // dias
 const nc = (v) => (v == null ? '—' : fmt(v))                // caixas
 
+// Reduz um nome de fábrica a um token canônico — casa a origem da alocação
+// ("CDR Sete Lagoas", "F. Minas", "F. Nova Minas", "C. Uberlandia") com o nome
+// da planilha de saldo ("Sete Lagoas", "F. Minas", "F. Nova Minas",
+// "C. Uberlândia", "7 Lagoas"). "Nova Minas" é checado ANTES de "Minas".
+function canonFab(s) {
+  const u = String(s ?? '').toUpperCase()
+    .replace(/[ÂÁÀÃÄ]/g, 'A').replace(/[ÉÊÈË]/g, 'E').replace(/[ÍÎÌÏ]/g, 'I')
+    .replace(/[ÓÔÒÕÖ]/g, 'O').replace(/[ÚÛÙÜ]/g, 'U').replace(/Ç/g, 'C')
+    .replace(/\s+/g, ' ').trim()
+  if (!u) return ''
+  if (u.includes('NOVA MINAS')) return 'NOVA_MINAS'
+  if (u.includes('MINAS')) return 'MINAS'
+  if (u.includes('SETE LAGOAS') || u === 'CDR') return 'SETE_LAGOAS'
+  if (u.includes('UBERLAND')) return 'UBERLANDIA'
+  if (u.includes('7 LAGOAS') || u === 'HUB') return 'HUB'
+  return u
+}
+
 // Cor da cobertura (dias) vs política. Folga = lead time (LEAD_TIME_DIAS, hoje D+3):
 // dá atenção antes de chegar no limite. azul=excesso · vermelho=perto do mín ·
 // amarelo=perto do obj · verde=saudável.
@@ -75,6 +93,9 @@ function Linha({ s, nomeCD }) {
         {s.venda_tendencia === 'estavel' && <span className="text-slate-400" title="em linha com a média de 3 meses">≈</span>}
         {!s.venda_tendencia && <span className="text-slate-300">—</span>}
       </td>
+      <td className="px-2 py-1.5 text-right tabular-nums text-slate-600" title="Saldo D2 na fábrica que abastece o CD (paletes)">
+        {s.saldo_cia_pl == null ? '—' : fmt(s.saldo_cia_pl)}
+      </td>
       <td className="px-2 py-1.5 text-center tabular-nums whitespace-nowrap"
         title={s.politica_padrao ? 'Política padrão 4/10/14 — SKU sem cadastro no Painel, mas com demanda' : undefined}>
         <span className={s.politica_padrao ? 'text-violet-600 font-semibold' : 'text-slate-400'}>
@@ -82,6 +103,11 @@ function Linha({ s, nomeCD }) {
         </span>
       </td>
       <td className="px-2 py-1.5 text-right tabular-nums font-black text-cobeb-navy">{s.paletes_sugeridos || '—'}</td>
+      <td className="px-2 py-1.5 text-center whitespace-nowrap">
+        {s.status_cia === 'OK' && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-emerald-100 text-emerald-700 border-emerald-200">OK</span>}
+        {s.status_cia === 'FALTA CIA' && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-red-100 text-red-700 border-red-200">Falta Cia</span>}
+        {!s.status_cia && <span className="text-slate-300">—</span>}
+      </td>
     </tr>
   )
 }
@@ -189,6 +215,8 @@ export default function AgenteMarcacao() {
   const [statusFiltro, setStatusFiltro] = useState(null) // card de status selecionado (Validar)
   const [minDiasApos, setMinDiasApos] = useState('')     // filtro "Dias após >" (Validar)
   const [minDiasD01, setMinDiasD01] = useState('')       // filtro "Dias c/ D0/D1 >" (Sugestão)
+  const [saldoFab, setSaldoFab] = useState({})           // `${canonFab}|${sku}` -> D2 (paletes) na fábrica
+  const [ciaFiltro, setCiaFiltro] = useState('TODOS')    // TODOS | OK | FALTA (status na cia)
   // Validar Marcação
   const [dataVal, setDataVal] = useState(hojeISO())
   const [valLoading, setValLoading] = useState(false)
@@ -251,6 +279,20 @@ export default function AgenteMarcacao() {
       .then(({ data }) => setUnidades(data ?? []))
   }, [])
 
+  // Saldo D2 por fábrica×produto (marc_estoque_fabrica, aba Importação). Indexa
+  // por (fábrica canônica | sku) → soma do D2 em paletes, p/ o Status na Cia.
+  useEffect(() => {
+    supabase.from('marc_estoque_fabrica').select('fabrica_nome, sku, d2')
+      .then(({ data }) => {
+        const m = {}
+        for (const r of data ?? []) {
+          const key = `${canonFab(r.fabrica_nome)}|${String(r.sku)}`
+          m[key] = (m[key] ?? 0) + (Number(r.d2) || 0)
+        }
+        setSaldoFab(m)
+      })
+  }, [])
+
   useEffect(() => { carregar(unidadeSel) }, [unidadeSel, carregar])
 
   const carregarValidacao = useCallback(async (unidadeId, data) => {
@@ -294,14 +336,32 @@ export default function AgenteMarcacao() {
   // Universo após os filtros de CONTEÚDO (demanda, cesta foco, abaixo do mínimo).
   // NÃO aplica a seleção de urgência (os cards são o seletor) nem "mostrar todos".
   // É a base tanto dos cards de resumo quanto da tabela.
+  // Anexa o saldo D2 da fábrica do CD e o Status na Cia a cada sugestão.
+  //   • saldo < 10 paletes            → FALTA CIA
+  //   • saldo ≥ 10 e sugestão ≤ saldo → OK
+  //   • saldo ≥ 10 e sugestão > saldo → FALTA CIA
+  // Sem dado de saldo (nada importado ou SKU/fábrica sem linha) → status nulo ("—").
+  const sugestoesComCia = useMemo(() => {
+    const temDados = Object.keys(saldoFab).length > 0
+    return sugestoes.map((s) => {
+      const fabKey = canonFab(s.fabrica)
+      if (!temDados || !fabKey) return { ...s, saldo_cia_pl: null, status_cia: null }
+      const saldo = saldoFab[`${fabKey}|${String(s.sku)}`] ?? 0
+      const status_cia = saldo < 10 ? 'FALTA CIA' : (s.paletes_sugeridos > saldo ? 'FALTA CIA' : 'OK')
+      return { ...s, saldo_cia_pl: saldo, status_cia }
+    })
+  }, [sugestoes, saldoFab])
+
   const filtradas = useMemo(() => {
-    let base = sugestoes
+    let base = sugestoesComCia
     if (soComDemanda) base = base.filter((s) => s.tem_demanda)
     if (soCestaFoco) base = base.filter((s) => s.cesta_foco)
     // Dias Real < mínimo (estrito): dias_atual 999 = sem giro, não conta.
     if (soAbaixoMin) base = base.filter((s) => s.min_dias > 0 && s.dias_atual < 999 && s.dias_atual < s.min_dias)
+    if (ciaFiltro === 'OK') base = base.filter((s) => s.status_cia === 'OK')
+    else if (ciaFiltro === 'FALTA') base = base.filter((s) => s.status_cia === 'FALTA CIA')
     return base
-  }, [sugestoes, soComDemanda, soCestaFoco, soAbaixoMin])
+  }, [sugestoesComCia, soComDemanda, soCestaFoco, soAbaixoMin, ciaFiltro])
 
   const visiveis = useMemo(() => {
     // Card selecionado vence: mostra aquela urgência mesmo sem "mostrar todos"
@@ -764,6 +824,16 @@ export default function AgenteMarcacao() {
                 )}
               </label>
 
+              <label className="flex items-center gap-1 text-xs text-slate-600" title="Status na cia: saldo D2 da fábrica do CD vs sugestão (falta se saldo < 10 pl ou se a sugestão não cabe no saldo)">
+                Cia:
+                <select value={ciaFiltro} onChange={(e) => setCiaFiltro(e.target.value)}
+                  className="border border-cobeb-border rounded-lg px-2 py-1 text-xs text-cobeb-text bg-white">
+                  <option value="TODOS">Todos</option>
+                  <option value="OK">OK</option>
+                  <option value="FALTA">Com falta</option>
+                </select>
+              </label>
+
               <label className="flex items-center gap-1.5 text-xs text-slate-600" title="Só produtos de stockout (cesta foco)">
                 <input type="checkbox" checked={soCestaFoco} onChange={(e) => setSoCestaFoco(e.target.checked)} />
                 <span className="text-orange-600 font-bold">★</span> Só cesta foco
@@ -866,8 +936,10 @@ export default function AgenteMarcacao() {
                         <th className="text-right px-2 py-1.5 font-semibold">Venda/dia (cx)</th>
                         <th className="text-right px-2 py-1.5 font-semibold">Venda Pond. (cx)</th>
                         <th className="text-center px-2 py-1.5 font-semibold">Tend.</th>
+                        <th className="text-right px-2 py-1.5 font-semibold">Saldo Cia (D2)</th>
                         <th className="text-center px-2 py-1.5 font-semibold">Min/Obj/Máx</th>
                         <th className="text-right px-2 py-1.5 font-semibold">Paletes</th>
+                        <th className="text-center px-2 py-1.5 font-semibold">Status Cia</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -875,7 +947,7 @@ export default function AgenteMarcacao() {
                         ? grupos.map((g) => (
                             <Fragment key={g.fab}>
                               <tr className="bg-cobeb-navy/5 border-y border-cobeb-navy/10">
-                                <td colSpan={19} className="px-2 py-1.5 font-bold text-cobeb-navy">
+                                <td colSpan={21} className="px-2 py-1.5 font-bold text-cobeb-navy">
                                   ▶ {g.fab}
                                   <span className="ml-2 font-normal text-slate-500">· {g.rows.length} SKU · {fmt(g.totalPal)} paletes</span>
                                 </td>
