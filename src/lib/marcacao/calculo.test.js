@@ -92,17 +92,17 @@ test('lead time D+3: estoque no recebimento = estoque c/ D0/D1 − venda/dia × 
   assert.equal(r[0].urgencia, 'ALTO') // 1,4 < min(3)
 })
 
-test('paletes: usa a venda PONDERADA como base (não a do Painel)', () => {
+test('paletes: usa a venda do PAINEL como base (ignora a ponderada)', () => {
   const d = dados({
     estoque: [estoque(30, 10)],                         // Painel 10 HL/dia
     politica: [pol()],                                   // hpp=7
     cadastro: [{ sku: 1, fator_hecto: 0.5 }],            // 0,5 HL/caixa
-    vendaPonderada: [{ unidade_id: 'U1', sku: 1, venda_ponderada_dia: 40 }], // 40cx×0,5 = 20 HL/dia
+    vendaPonderada: [{ unidade_id: 'U1', sku: 1, venda_ponderada_dia: 40 }], // ponderada alta — IGNORADA
   })
   const r = sugerirPuxadaDiaria(d, { hoje: HOJE })
-  // base=20 HL/dia → estReceb=max(0,30-60)=0 → hlParaObj=7×20=140 → ceil(140/7)=20
-  assert.equal(r[0].base_venda, 'ponderada')
-  assert.equal(r[0].paletes_sugeridos, 20)
+  // base = Painel 10 HL/dia → estReceb=max(0,30-30)=0 → hlParaObj=7×10=70 → ceil(70/7)=10
+  assert.equal(r[0].base_venda, 'painel')
+  assert.equal(r[0].paletes_sugeridos, 10)
 })
 
 test('base: ponderada abaixo de 2cx → usa a venda do Painel', () => {
@@ -364,17 +364,17 @@ test('validar: agrega duplicatas por (unidade, sku, data)', () => {
   assert.equal(r[0].qtd_paletes_marcado, 5)
 })
 
-test('validar: converte para caixas e usa a base ponderada', () => {
+test('validar: converte para caixas e usa a base do Painel', () => {
   const marc = [{ unidade_id: 'U1', sku: 1, descricao: 'P', fabrica: 'F', data_puxada: addDias(0), qtd_paletes_marcado: 5, qtd_caixas_marcado: 0 }]
   const d = dados({
     estoque: [estoque(30, 10)], politica: [pol()],
     cadastro: [{ sku: 1, fator_hecto: 0.5 }],
-    vendaPonderada: [{ unidade_id: 'U1', sku: 1, venda_ponderada_dia: 40 }], // 20 HL/dia
+    vendaPonderada: [{ unidade_id: 'U1', sku: 1, venda_ponderada_dia: 40 }], // ponderada — IGNORADA
   })
   const r = validarMarcacao(marc, d, new Set(), { hoje: HOJE })
   assert.equal(r[0].estoque_disp_cx, 60)          // 30 HL / 0,5
   assert.equal(r[0].estoque_apos_pull_cx, 130)    // (30 + 5×7) / 0,5
-  assert.equal(r[0].dias_apos, 3.3)               // 65 / 20 (ponderada)
+  assert.equal(r[0].dias_apos, 6.5)               // 65 / 10 (venda do Painel)
 })
 
 test('validar: shelf flag true quando sku no shelf', () => {

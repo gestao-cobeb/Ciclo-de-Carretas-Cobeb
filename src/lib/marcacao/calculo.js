@@ -195,15 +195,15 @@ export function sugerirPuxadaDiaria(dados, opts = {}) {
     const hpp = hlPorPalete(pol, cad)
     const fatorHecto = num(cad?.fator_hecto)
 
-    // Base de venda da conta = VENDA PONDERADA (3 meses), convertida para HL.
-    // Regra: ponderada < 2 cx/dia é volume baixo/ruidoso → usa a venda do Painel.
-    // Ponderada zero/ausente ou sem fator_hecto → também cai para o Painel.
+    // Base de venda da conta = VENDA DO PAINEL (venda/dia do portal da Cobeb, já
+    // em HL). Decisão do Lucas (16/12/2026): dias e sugestão passam a usar a
+    // venda/dia (cx) do Painel, NÃO mais a ponderada dos 3 meses. A ponderada
+    // segue carregada só como coluna de referência e para o indicador de
+    // tendência (Painel vs média de 3 meses).
     const vendaPainelHl = num(est.venda_hl_dia)
     const vendaPondCx = vpUS.get(k(unidade, sku))?.venda_ponderada_dia ?? null
-    const usaPonderada = vendaPondCx != null && vendaPondCx >= 2 && fatorHecto > 0
-    const vendaPondHl = usaPonderada ? vendaPondCx * fatorHecto : 0
-    let vendaDia = vendaPondHl > 0 ? vendaPondHl : vendaPainelHl
-    let baseVenda = vendaPondHl > 0 ? 'ponderada' : 'painel'
+    let vendaDia = vendaPainelHl
+    let baseVenda = 'painel'
     let produtoNovo = false
     let estimativaInfo = null
     if (vendaDia <= 0) {
@@ -397,7 +397,6 @@ export function validarMarcacao(marcacoes, dados, shelfSkus = new Set(), opts = 
   const polUS = indexUS(dados.politica)
   const cadSku = indexSku(dados.cadastro)
   const solUS = indexUS(dados.solComercial)
-  const vpUS = indexUS(dados.vendaPonderada)
 
   // Agrega duplicatas por (unidade, sku, data_puxada)
   const agg = new Map()
@@ -421,11 +420,8 @@ export function validarMarcacao(marcacoes, dados, shelfSkus = new Set(), opts = 
     const hpp = hlPorPalete(pol, cad)
     const fatorHecto = num(cad?.fator_hecto)
 
-    // Mesma base da sugestão: ponderada (≥2cx) senão Painel.
-    const vendaPainelHl = num(est?.venda_hl_dia)
-    const vendaPondCx = vpUS.get(k(unidade, sku))?.venda_ponderada_dia ?? null
-    const vendaPondHl = (vendaPondCx != null && vendaPondCx >= 2 && fatorHecto > 0) ? vendaPondCx * fatorHecto : 0
-    const vendaDia = vendaPondHl > 0 ? vendaPondHl : vendaPainelHl
+    // Mesma base da sugestão: venda do Painel (venda/dia do portal da Cobeb, em HL).
+    const vendaDia = num(est?.venda_hl_dia)
     const estoqueBrutoHl = num(est?.estoque_hl)
     const solHl = solComerciaisHl(solUS, unidade, sku, hpp)
     const estoqueDispHl = Math.max(0, estoqueBrutoHl - solHl)
