@@ -137,6 +137,19 @@ test('paletes: ponderada zero → cai pra venda do Painel', () => {
   assert.equal(r[0].paletes_sugeridos, 10)              // base Painel 10 HL/dia: estReceb 0 → ceil(70/7)
 })
 
+test('base: Painel ZERADO → usa a venda ponderada (SKU sem venda no portal)', () => {
+  const d = dados({
+    estoque: [estoque(30, 0)],                          // Painel 0 → sem venda no portal
+    politica: [pol()],                                   // hpp=7
+    cadastro: [{ sku: 1, fator_hecto: 0.5 }],            // 0,5 HL/caixa
+    vendaPonderada: [{ unidade_id: 'U1', sku: 1, venda_ponderada_dia: 20 }], // 20cx×0,5 = 10 HL/dia
+  })
+  const r = sugerirPuxadaDiaria(d, { hoje: HOJE })
+  // Painel 0 → base ponderada 10 HL/dia → estReceb=max(0,30-30)=0 → ceil(70/7)=10
+  assert.equal(r[0].base_venda, 'ponderada')
+  assert.equal(r[0].paletes_sugeridos, 10)
+})
+
 test('produto acima do objetivo → sem sugestão, OK', () => {
   const r = sugerirPuxadaDiaria(dados({ estoque: [estoque(100)], politica: [pol()] }), { hoje: HOJE })
   assert.equal(r[0].paletes_sugeridos, 0)
