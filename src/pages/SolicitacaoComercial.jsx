@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
-import { ShoppingCart, LogOut, LayoutGrid, Plus, Trash2, AlertCircle, Check, Clock } from 'lucide-react'
+import { ShoppingCart, LogOut, LayoutGrid, Plus, Trash2, AlertCircle, Check, Clock, Search, X } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
 import { supabase } from '../lib/supabase'
@@ -27,6 +27,8 @@ export default function SolicitacaoComercial() {
   const [loading, setLoading] = useState(false)
   const [erro, setErro] = useState(null)
   const [salvando, setSalvando] = useState(false)
+  const [filtroStatus, setFiltroStatus] = useState('TODOS') // TODOS | PENDENTE | ATENDIDA
+  const [buscaProduto, setBuscaProduto] = useState('')
 
   const nomeCD = useMemo(() => Object.fromEntries(unidades.map((u) => [u.id, u.nome])), [unidades])
 
@@ -118,6 +120,17 @@ export default function SolicitacaoComercial() {
     [lista],
   )
 
+  // Filtros da tabela: status (Todos/Pendente/Atendida) + busca por produto
+  // (casa em descrição OU código, ex.: "brahma" acha tudo que tem brahma).
+  const listaFiltrada = useMemo(() => {
+    const q = buscaProduto.trim().toLowerCase()
+    return lista.filter((r) => {
+      if (filtroStatus !== 'TODOS' && r.status !== filtroStatus) return false
+      if (q && !`${r.descricao ?? ''} ${r.sku ?? ''}`.toLowerCase().includes(q)) return false
+      return true
+    })
+  }, [lista, filtroStatus, buscaProduto])
+
   return (
     <div className="min-h-screen bg-[#EBF5FF]">
       <header className="sticky top-0 z-40 bg-cobeb-navy border-b border-blue-800 px-3 py-2 sm:px-5 sm:py-3.5 flex items-center justify-between shadow-md shadow-cobeb-navy/20">
@@ -200,11 +213,41 @@ export default function SolicitacaoComercial() {
           <span><b className="text-amber-700">{fmt(totalPendente)}</b> paletes pendentes · {lista.filter((r) => r.status === 'PENDENTE').length} solicitações</span>
         </div>
 
+        {/* Filtros: status + busca por produto */}
+        <div className="flex flex-wrap items-center gap-2 px-1">
+          <div className="flex rounded-lg border border-cobeb-border overflow-hidden text-[11px] font-semibold bg-white">
+            {[
+              { v: 'TODOS', label: 'Todos' },
+              { v: 'PENDENTE', label: 'Pendentes' },
+              { v: 'ATENDIDA', label: 'Atendidas' },
+            ].map(({ v, label }) => (
+              <button key={v} onClick={() => setFiltroStatus(v)}
+                className={`px-3 py-1.5 transition-colors ${filtroStatus === v ? 'bg-cobeb-navy text-white' : 'text-slate-500 hover:bg-[#EBF5FF]'}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="relative flex-1 min-w-[160px]">
+            <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+            <input value={buscaProduto} onChange={(e) => setBuscaProduto(e.target.value)}
+              placeholder="Buscar produto (ex.: brahma)…"
+              className="w-full border border-cobeb-border rounded-lg pl-8 pr-7 py-1.5 text-xs" />
+            {buscaProduto && (
+              <button onClick={() => setBuscaProduto('')} title="Limpar"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
+                <X size={13} />
+              </button>
+            )}
+          </div>
+        </div>
+
         {/* Lista */}
         {loading ? (
           <div className="flex justify-center py-10"><div className="w-7 h-7 border-2 border-cobeb-navy border-t-transparent rounded-full animate-spin" /></div>
         ) : lista.length === 0 ? (
           <div className="bg-white rounded-2xl border border-cobeb-border p-8 text-center text-slate-500 text-sm">Nenhuma solicitação lançada.</div>
+        ) : listaFiltrada.length === 0 ? (
+          <div className="bg-white rounded-2xl border border-cobeb-border p-8 text-center text-slate-500 text-sm">Nenhuma solicitação para esse filtro.</div>
         ) : (
           <div className="bg-white rounded-2xl border border-cobeb-border overflow-hidden">
             <div className="overflow-x-auto">
@@ -225,7 +268,7 @@ export default function SolicitacaoComercial() {
                   </tr>
                 </thead>
                 <tbody>
-                  {lista.map((r) => (
+                  {listaFiltrada.map((r) => (
                     <tr key={r.id} className="border-b border-slate-50 hover:bg-slate-50">
                       <td className="px-2 py-1.5">
                         {isAdminTotal ? (
