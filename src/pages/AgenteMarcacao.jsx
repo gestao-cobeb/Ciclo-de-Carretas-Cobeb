@@ -755,6 +755,15 @@ export default function AgenteMarcacao() {
                 <span className="text-red-600 font-bold">▼</span> Abaixo do mínimo
               </label>
 
+              <label className="flex items-center gap-1 text-xs text-slate-600" title="Mostrar só itens com Dias c/ D0/D1 acima deste número (overstock)">
+                Dias c/ D0/D1 &gt;
+                <input type="number" min="0" value={minDiasD01} onChange={(e) => setMinDiasD01(e.target.value)}
+                  placeholder="—" className="w-14 border border-cobeb-border rounded-lg px-2 py-1 text-xs text-right text-cobeb-text" />
+                {minDiasD01 !== '' && (
+                  <button onClick={() => setMinDiasD01('')} title="Limpar" className="text-slate-400 hover:text-red-500 font-bold leading-none">×</button>
+                )}
+              </label>
+
               <label className="flex items-center gap-1.5 text-xs text-slate-600" title="Só produtos de stockout (cesta foco)">
                 <input type="checkbox" checked={soCestaFoco} onChange={(e) => setSoCestaFoco(e.target.checked)} />
                 <span className="text-orange-600 font-bold">★</span> Só cesta foco
@@ -853,20 +862,7 @@ export default function AgenteMarcacao() {
                         <th className="text-right px-2 py-1.5 font-semibold">D1 amanhã (cx)</th>
                         <th className="text-right px-2 py-1.5 font-semibold">Saldo Ef. (cx)</th>
                         <th className="text-right px-2 py-1.5 font-semibold">Dias Real</th>
-                        <th className="text-right px-2 py-1.5 font-semibold">
-                          <div className="flex flex-col items-end gap-0.5">
-                            <span>Dias c/ D0/D1</span>
-                            <div className="flex items-center gap-0.5 normal-case">
-                              <span className="text-[9px] text-slate-400 font-bold">&gt;</span>
-                              <input type="number" min="0" value={minDiasD01} onChange={(e) => setMinDiasD01(e.target.value)}
-                                placeholder="—" title="Mostrar só itens com Dias c/ D0/D1 acima deste número"
-                                className="w-9 border border-cobeb-border rounded px-1 py-0.5 text-[10px] text-right font-normal" />
-                              {minDiasD01 !== '' && (
-                                <button onClick={() => setMinDiasD01('')} title="Limpar" className="text-slate-400 hover:text-red-500 font-bold leading-none">×</button>
-                              )}
-                            </div>
-                          </div>
-                        </th>
+                        <th className="text-right px-2 py-1.5 font-semibold">Dias c/ D0/D1</th>
                         <th className="text-right px-2 py-1.5 font-semibold">Venda/dia (cx)</th>
                         <th className="text-right px-2 py-1.5 font-semibold">Venda Pond. (cx)</th>
                         <th className="text-center px-2 py-1.5 font-semibold">Tend.</th>
@@ -1037,6 +1033,15 @@ export default function AgenteMarcacao() {
                 className="flex items-center gap-1.5 bg-cobeb-navy text-white rounded-lg px-2.5 py-1 text-xs font-semibold hover:bg-cobeb-navy/90 disabled:opacity-50">
                 <RefreshCw size={13} className={valLoading ? 'animate-spin' : ''} /> Validar
               </button>
+
+              <label className="flex items-center gap-1 text-xs text-slate-600 ml-auto" title="Mostrar só itens com Dias após acima deste número (overstock)">
+                Dias após &gt;
+                <input type="number" min="0" value={minDiasApos} onChange={(e) => setMinDiasApos(e.target.value)}
+                  placeholder="—" className="w-14 border border-cobeb-border rounded-lg px-2 py-1 text-xs text-right text-cobeb-text" />
+                {minDiasApos !== '' && (
+                  <button onClick={() => setMinDiasApos('')} title="Limpar" className="text-slate-400 hover:text-red-500 font-bold leading-none">×</button>
+                )}
+              </label>
             </div>
 
             {valErro && (
@@ -1088,20 +1093,7 @@ export default function AgenteMarcacao() {
                         <th className="text-right px-2 py-1.5 font-semibold">Est. chegada (cx)</th>
                         <th className="text-right px-2 py-1.5 font-semibold">Est. após (cx)</th>
                         <th className="text-right px-2 py-1.5 font-semibold">Dias atual</th>
-                        <th className="text-right px-2 py-1.5 font-semibold">
-                          <div className="flex flex-col items-end gap-0.5">
-                            <span>Dias após</span>
-                            <div className="flex items-center gap-0.5 normal-case">
-                              <span className="text-[9px] text-slate-400 font-bold">&gt;</span>
-                              <input type="number" min="0" value={minDiasApos} onChange={(e) => setMinDiasApos(e.target.value)}
-                                placeholder="—" title="Mostrar só itens com Dias após acima deste número"
-                                className="w-9 border border-cobeb-border rounded px-1 py-0.5 text-[10px] text-right font-normal" />
-                              {minDiasApos !== '' && (
-                                <button onClick={() => setMinDiasApos('')} title="Limpar" className="text-slate-400 hover:text-red-500 font-bold leading-none">×</button>
-                              )}
-                            </div>
-                          </div>
-                        </th>
+                        <th className="text-right px-2 py-1.5 font-semibold">Dias após</th>
                         <th className="text-center px-2 py-1.5 font-semibold">Min/Obj/Máx</th>
                       </tr>
                     </thead>
