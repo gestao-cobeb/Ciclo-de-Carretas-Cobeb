@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { resolverUnidadeId, parseAlocacao, parseCurvaAbc, parseVendaPonderada } from './importers.js'
+import { resolverUnidadeId, parseAlocacao, parseCurvaAbc, parseVendaPonderada, parseEstoqueFabrica } from './importers.js'
 
 const UNIS = [
   { id: 'u-ab', codigo: 'FILIAL_AB', nome: 'COBEB FILIAL - AB' },
@@ -72,4 +72,22 @@ test('parseVendaPonderada: acha o cabeçalho e traz a ponderada', () => {
   assert.equal(r[0].unidade_id, 'u-lp')
   assert.equal(r[0].venda_ponderada_dia, 118.55)
   assert.equal(r[0].venda_1m, 152.32)
+})
+
+test('parseEstoqueFabrica: separa código/descrição, nome legível e ignora rodapé', () => {
+  const rows = [
+    ['FÁB', 'Cód + Produto', 'D0', 'Trânsito', 'Marc (D0)', 'Marc (D1)', 'Marc (D2)', 'Forn (D0)', 'Forn (D1)', 'Forn (D2)', 'D2'],
+    ['CDR', '9320 - BRAHMA 473', 72.5, 52, 0, 0, 0, 30, 15, 0, 57.5],
+    ['HUB', '503 - SUKITA PET 2L CAIXA C/6', 1.2, 0, 0, 0, 0, 0, 0, 0, 1.2],
+    ['CDR', 'Filtros aplicados:\nCodProd não está em branco', '', '', '', '', '', '', '', '', ''], // rodapé → ignorado
+  ]
+  const r = parseEstoqueFabrica(rows)
+  assert.equal(r.length, 2)
+  assert.deepEqual(r[0], {
+    fabrica_codigo: 'CDR', fabrica_nome: 'Sete Lagoas', sku: '9320', descricao: 'BRAHMA 473',
+    d0: 72.5, transito: 52, marc_d0: 0, marc_d1: 0, marc_d2: 0, forn_d0: 30, forn_d1: 15, forn_d2: 0, d2: 57.5,
+  })
+  assert.equal(r[1].fabrica_codigo, 'HUB')
+  assert.equal(r[1].fabrica_nome, '7 Lagoas')
+  assert.equal(r[1].sku, '503')
 })

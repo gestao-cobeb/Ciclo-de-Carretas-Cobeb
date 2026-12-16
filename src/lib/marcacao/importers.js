@@ -89,6 +89,40 @@ export function parseCurvaAbc(rows, unidades) {
  * O cabeçalho NÃO está na linha 0 (as primeiras linhas trazem meses/pesos);
  * localiza a linha onde col0="Unidade" e começa logo abaixo.
  */
+/**
+ * Estoque Fábrica (aba "Export" de ESTOQUE FÁBRICA.xlsx): saldo por origem e
+ * produto, em PALETES. Colunas:
+ *   0 FÁB · 1 "Cód + Produto" ("9320 - BRAHMA 473") · 2 D0 · 3 Trânsito
+ *   · 4 Marc(D0) · 5 Marc(D1) · 6 Marc(D2) · 7 Forn(D0) · 8 Forn(D1)
+ *   · 9 Forn(D2) · 10 D2
+ * Código e descrição vêm juntos no formato "CÓDIGO - DESCRIÇÃO" (código numérico,
+ * mesmo espaço do Painel). Linhas fora desse formato (rodapé "Filtros aplicados…")
+ * são ignoradas. Não usa `unidades`: a origem é FÁBRICA, não CD.
+ */
+const FAB_NOME = {
+  CDR: 'Sete Lagoas', HUB: '7 Lagoas', MG: 'F. Minas', NM: 'F. Nova Minas', UB: 'C. Uberlândia',
+}
+export function parseEstoqueFabrica(rows) {
+  const out = []
+  for (let i = 1; i < (rows?.length ?? 0); i++) {
+    const r = rows[i] || []
+    const fab = t(r[0])
+    const m = String(r[1] ?? '').match(/^\s*(\d+)\s*-\s*(.+)$/)
+    if (!fab || !m) continue
+    out.push({
+      fabrica_codigo: fab,
+      fabrica_nome: FAB_NOME[fab.toUpperCase()] ?? fab,
+      sku: m[1],
+      descricao: m[2].trim(),
+      d0: n(r[2]), transito: n(r[3]),
+      marc_d0: n(r[4]), marc_d1: n(r[5]), marc_d2: n(r[6]),
+      forn_d0: n(r[7]), forn_d1: n(r[8]), forn_d2: n(r[9]),
+      d2: n(r[10]),
+    })
+  }
+  return out
+}
+
 export function parseVendaPonderada(rows, unidades) {
   let h = (rows ?? []).findIndex(
     (r) => String(r?.[0] ?? '').trim().toLowerCase() === 'unidade' &&

@@ -16,9 +16,11 @@ function chunk(arr, size) {
  * Lê a 1ª aba do .xlsx/.xls, chama parseFn(rows, unidades) → registros, e
  * REGRAVA a tabela inteira (apaga tudo + insere) — reimportar substitui.
  *
- * props: { titulo, descricao, Icon, cor, tabela, parseFn }
+ * props: { titulo, descricao, Icon, cor, tabela, parseFn, exportSpec, avisoSemCD }
+ * avisoSemCD=false some com o aviso "sem CD reconhecido" (para imports que não
+ * mapeiam CD, ex.: saldo por FÁBRICA).
  */
-export default function ImportCardMarcacao({ titulo, descricao, Icon, cor = 'bg-emerald-600', tabela, parseFn, exportSpec }) {
+export default function ImportCardMarcacao({ titulo, descricao, Icon, cor = 'bg-emerald-600', tabela, parseFn, exportSpec, avisoSemCD = true }) {
   const { profile } = useAuth()
   const fileRef = useRef(null)
   const [exportando, setExportando] = useState(false)
@@ -164,7 +166,7 @@ export default function ImportCardMarcacao({ titulo, descricao, Icon, cor = 'bg-
           <CheckCircle2 size={13} className="mt-0.5" />
           <span>
             {result.total.toLocaleString('pt-BR')} registros importados.
-            {result.semCD > 0 && <span className="text-orange-600"> ⚠ {result.semCD} sem CD reconhecido (nome da unidade não casou).</span>}
+            {avisoSemCD && result.semCD > 0 && <span className="text-orange-600"> ⚠ {result.semCD} sem CD reconhecido (nome da unidade não casou).</span>}
           </span>
         </div>
       )}
