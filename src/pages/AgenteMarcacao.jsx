@@ -187,6 +187,8 @@ export default function AgenteMarcacao() {
   const [salvandoAg, setSalvandoAg] = useState(null)     // numero_pedido salvando
   const [urgFiltro, setUrgFiltro] = useState(null)       // card de urgência selecionado (Sugestão)
   const [statusFiltro, setStatusFiltro] = useState(null) // card de status selecionado (Validar)
+  const [minDiasApos, setMinDiasApos] = useState('')     // filtro "Dias após >" (Validar)
+  const [minDiasD01, setMinDiasD01] = useState('')       // filtro "Dias c/ D0/D1 >" (Sugestão)
   // Validar Marcação
   const [dataVal, setDataVal] = useState(hojeISO())
   const [valLoading, setValLoading] = useState(false)
@@ -280,10 +282,14 @@ export default function AgenteMarcacao() {
     return c
   }, [resultados])
 
-  const resultadosVis = useMemo(
-    () => (statusFiltro ? resultados.filter((r) => statusBucket(r.status) === statusFiltro) : resultados),
-    [resultados, statusFiltro],
-  )
+  const resultadosVis = useMemo(() => {
+    let base = statusFiltro ? resultados.filter((r) => statusBucket(r.status) === statusFiltro) : resultados
+    // Filtro "Dias após >": só itens com cobertura pós-marcação acima do número
+    // digitado (exclui 999 = sem giro, que a coluna mostra como "—").
+    const min = parseFloat(String(minDiasApos).replace(',', '.'))
+    if (Number.isFinite(min)) base = base.filter((r) => r.dias_apos < 999 && Number(r.dias_apos) > min)
+    return base
+  }, [resultados, statusFiltro, minDiasApos])
 
   // Universo após os filtros de CONTEÚDO (demanda, cesta foco, abaixo do mínimo).
   // NÃO aplica a seleção de urgência (os cards são o seletor) nem "mostrar todos".
@@ -300,12 +306,18 @@ export default function AgenteMarcacao() {
   const visiveis = useMemo(() => {
     // Card selecionado vence: mostra aquela urgência mesmo sem "mostrar todos"
     // (importante p/ OK, SEM HISTÓRICO e SEM POLÍTICA, que não são acionáveis).
-    if (urgFiltro) return filtradas.filter((s) => s.urgencia === urgFiltro)
     // Recortes específicos (cesta foco / abaixo do mínimo) mostram TUDO que casa,
     // inclusive não-acionáveis — senão o item buscado (ex.: cesta foco SEM POLÍTICA) some.
-    if (soCestaFoco || soAbaixoMin) return filtradas
-    return mostrarTodos ? filtradas : filtradas.filter((s) => ACIONAVEIS.has(s.urgencia))
-  }, [filtradas, mostrarTodos, urgFiltro, soCestaFoco, soAbaixoMin])
+    let base
+    if (urgFiltro) base = filtradas.filter((s) => s.urgencia === urgFiltro)
+    else if (soCestaFoco || soAbaixoMin) base = filtradas
+    else base = mostrarTodos ? filtradas : filtradas.filter((s) => ACIONAVEIS.has(s.urgencia))
+    // Filtro "Dias c/ D0/D1 >": só itens com cobertura acima do número digitado
+    // (exclui 999 = sem giro, que a coluna mostra como "—").
+    const min = parseFloat(String(minDiasD01).replace(',', '.'))
+    if (Number.isFinite(min)) base = base.filter((s) => s.dias_com_d01 < 999 && Number(s.dias_com_d01) > min)
+    return base
+  }, [filtradas, mostrarTodos, urgFiltro, soCestaFoco, soAbaixoMin, minDiasD01])
 
   // Cards de resumo seguem os filtros de conteúdo (via filtradas), mas ignoram a
   // seleção de urgência — senão clicar num card zeraria os outros.
@@ -841,7 +853,20 @@ export default function AgenteMarcacao() {
                         <th className="text-right px-2 py-1.5 font-semibold">D1 amanhã (cx)</th>
                         <th className="text-right px-2 py-1.5 font-semibold">Saldo Ef. (cx)</th>
                         <th className="text-right px-2 py-1.5 font-semibold">Dias Real</th>
-                        <th className="text-right px-2 py-1.5 font-semibold">Dias c/ D0/D1</th>
+                        <th className="text-right px-2 py-1.5 font-semibold">
+                          <div className="flex flex-col items-end gap-0.5">
+                            <span>Dias c/ D0/D1</span>
+                            <div className="flex items-center gap-0.5 normal-case">
+                              <span className="text-[9px] text-slate-400 font-bold">&gt;</span>
+                              <input type="number" min="0" value={minDiasD01} onChange={(e) => setMinDiasD01(e.target.value)}
+                                placeholder="—" title="Mostrar só itens com Dias c/ D0/D1 acima deste número"
+                                className="w-9 border border-cobeb-border rounded px-1 py-0.5 text-[10px] text-right font-normal" />
+                              {minDiasD01 !== '' && (
+                                <button onClick={() => setMinDiasD01('')} title="Limpar" className="text-slate-400 hover:text-red-500 font-bold leading-none">×</button>
+                              )}
+                            </div>
+                          </div>
+                        </th>
                         <th className="text-right px-2 py-1.5 font-semibold">Venda/dia (cx)</th>
                         <th className="text-right px-2 py-1.5 font-semibold">Venda Pond. (cx)</th>
                         <th className="text-center px-2 py-1.5 font-semibold">Tend.</th>
@@ -1063,7 +1088,20 @@ export default function AgenteMarcacao() {
                         <th className="text-right px-2 py-1.5 font-semibold">Est. chegada (cx)</th>
                         <th className="text-right px-2 py-1.5 font-semibold">Est. após (cx)</th>
                         <th className="text-right px-2 py-1.5 font-semibold">Dias atual</th>
-                        <th className="text-right px-2 py-1.5 font-semibold">Dias após</th>
+                        <th className="text-right px-2 py-1.5 font-semibold">
+                          <div className="flex flex-col items-end gap-0.5">
+                            <span>Dias após</span>
+                            <div className="flex items-center gap-0.5 normal-case">
+                              <span className="text-[9px] text-slate-400 font-bold">&gt;</span>
+                              <input type="number" min="0" value={minDiasApos} onChange={(e) => setMinDiasApos(e.target.value)}
+                                placeholder="—" title="Mostrar só itens com Dias após acima deste número"
+                                className="w-9 border border-cobeb-border rounded px-1 py-0.5 text-[10px] text-right font-normal" />
+                              {minDiasApos !== '' && (
+                                <button onClick={() => setMinDiasApos('')} title="Limpar" className="text-slate-400 hover:text-red-500 font-bold leading-none">×</button>
+                              )}
+                            </div>
+                          </div>
+                        </th>
                         <th className="text-center px-2 py-1.5 font-semibold">Min/Obj/Máx</th>
                       </tr>
                     </thead>
