@@ -2583,6 +2583,111 @@ function GraficoViagemVsBlitz({ data, filtros }) {
   )
 }
 
+function AderenciaBlitzTooltip({ active, payload, label }) {
+  if (!active || !payload?.length) return null
+  const p = payload[0].payload
+  return (
+    <div style={{
+      background: '#fff', border: '1px solid #BFDBFE',
+      borderRadius: 12, padding: '10px 14px', fontSize: 12, boxShadow: '0 4px 12px rgba(0,0,0,.08)',
+    }}>
+      <p style={{ fontWeight: 600, color: '#1E3A6E', marginBottom: 4 }}>{label}</p>
+      <p style={{ color: '#7C3AED', fontWeight: 700 }}>{p.pct == null ? '—' : `${p.pct}% de aderência`}</p>
+      <p style={{ color: '#94A3B8', marginTop: 2 }}>{p.blitz ?? 0} blitz / {p.viagens ?? 0} viagens</p>
+    </div>
+  )
+}
+
+function renderPctAderLabel({ x, y, value }) {
+  if (value == null) return null
+  return (
+    <text x={x} y={y - 8} textAnchor="middle" fontSize={10} fontWeight={600} fill="#7C3AED">
+      {value}%
+    </text>
+  )
+}
+
+// % de aderência à blitz por período = blitz realizadas ÷ viagens com tarefa.
+// Usa o MESMO dataset do Viagens vs Blitz (respeita o agrupamento da página).
+function GraficoAderenciaBlitz({ data, filtros }) {
+  const linha = data.map(d => ({
+    day:     d.day,
+    viagens: d.viagens ?? 0,
+    blitz:   d.blitz   ?? 0,
+    pct:     d.viagens ? Math.round((d.blitz ?? 0) / d.viagens * 100) : null,
+  }))
+  const totViagens = data.reduce((s, d) => s + (d.viagens ?? 0), 0)
+  const totBlitz   = data.reduce((s, d) => s + (d.blitz   ?? 0), 0)
+  const media      = totViagens ? Math.round(totBlitz / totViagens * 100) : null
+  const semDados   = !linha.some(d => d.pct != null)
+
+  return (
+    <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-4">
+      <div className="flex items-center justify-between gap-3 mb-4">
+        <h2 className="text-cobeb-text font-semibold text-sm">
+          % de Aderência à Blitz de Puxada — Blitz ÷ Viagens do dia
+        </h2>
+        {media != null && (
+          <span className="shrink-0 text-xs font-semibold text-violet-700 bg-violet-50 border border-violet-200 rounded-lg px-2.5 py-1">
+            Média: {media}%
+          </span>
+        )}
+      </div>
+      <FiltrosTags filtros={filtros} />
+
+      {semDados ? (
+        <div className="flex items-center justify-center h-52 text-slate-400 text-sm">
+          Sem dados para o período
+        </div>
+      ) : (
+        <ResponsiveContainer width="100%" height={280}>
+          <LineChart data={linha} margin={{ top: 20, right: 12, left: 4, bottom: 32 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#BFDBFE" vertical={false} />
+            <XAxis
+              dataKey="day"
+              tick={{ fontSize: 10, fill: '#94A3B8' }}
+              tickLine={false}
+              axisLine={{ stroke: '#BFDBFE' }}
+              angle={-35}
+              textAnchor="end"
+              interval={0}
+            />
+            <YAxis
+              domain={[0, 100]}
+              tickFormatter={v => `${v}%`}
+              tick={{ fontSize: 10, fill: '#94A3B8' }}
+              tickLine={false}
+              axisLine={false}
+              width={40}
+            />
+            <Tooltip content={<AderenciaBlitzTooltip />} />
+            {media != null && (
+              <ReferenceLine
+                y={media}
+                stroke="#003DA5"
+                strokeDasharray="5 3"
+                strokeWidth={1.5}
+                label={{ value: `⌀ ${media}%`, position: 'insideTopRight', fontSize: 10, fill: '#003DA5', fontWeight: 600 }}
+              />
+            )}
+            <Line
+              type="monotone"
+              dataKey="pct"
+              stroke="#7C3AED"
+              strokeWidth={2}
+              dot={{ r: 4, fill: '#7C3AED', strokeWidth: 0 }}
+              activeDot={{ r: 6 }}
+              connectNulls
+            >
+              <LabelList dataKey="pct" content={renderPctAderLabel} />
+            </Line>
+          </LineChart>
+        </ResponsiveContainer>
+      )}
+    </div>
+  )
+}
+
 // ── Estilos ───────────────────────────────────────────────────────────────────
 
 const selCls   = 'bg-white border border-cobeb-border rounded-xl px-3 py-2 text-cobeb-text text-xs focus:outline-none focus:border-cobeb-blue appearance-none cursor-pointer w-full'
@@ -3392,6 +3497,7 @@ export default function Dashboard({ mode = 'armazem' }) {
             {mode === 'armazem' && subAba === 'blitz' && (
               <>
                 <GraficoViagemVsBlitz data={dadosViagemVsBlitz} filtros={descFiltros} />
+                <GraficoAderenciaBlitz data={dadosViagemVsBlitz} filtros={descFiltros} />
               </>
             )}
             {mode === 'puxada' && subAba === 'estoque' && (
