@@ -152,7 +152,7 @@ export default function SolicitacaoComercial() {
         </div>
       </header>
 
-      <main className="max-w-4xl mx-auto px-3 sm:px-4 pt-4 pb-12 space-y-4">
+      <main className="w-full px-3 sm:px-6 pt-4 pb-12 space-y-4">
         {/* Abas */}
         <div className="flex rounded-2xl border border-cobeb-border overflow-hidden text-sm font-semibold bg-white">
           {[

@@ -115,7 +115,7 @@ export default function Sazonalidade() {
         </div>
       </header>
 
-      <main className="max-w-4xl mx-auto px-3 sm:px-4 pt-4 pb-12 space-y-4">
+      <main className="w-full px-3 sm:px-6 pt-4 pb-12 space-y-4">
         {/* Formulário de cadastro */}
         <div className="bg-white rounded-xl border border-cobeb-border p-3 space-y-2">
           <p className="text-xs font-semibold text-cobeb-text">Cadastrar sazonalidade</p>
