@@ -3219,12 +3219,16 @@ export default function Dashboard({ mode = 'armazem' }) {
 
   const lbl = LABEL_AGRUP[filtroAgrupamento]
 
+  // Filtros da página não se aplicam à sub-guia Estoque (o GraficosAgenteMarcacao
+  // tem filtros próprios) nem ao modo Comercial — ocultamos neles para não confundir.
+  const semFiltrosPagina = mode === 'comercial' || (mode === 'puxada' && subAba === 'estoque')
+
   return (
     <DashboardLayout>
       <div className="px-4 pt-5 pb-8 space-y-5">
 
         {/* ── Filtros ──────────────────────────────────────────────────────── */}
-        {mode !== 'comercial' && <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm overflow-hidden">
+        {!semFiltrosPagina && <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm overflow-hidden">
           {/* Cabeçalho do card — sempre visível */}
           <button
             onClick={() => setFiltrosVisiveis(v => !v)}
@@ -3339,7 +3343,7 @@ export default function Dashboard({ mode = 'armazem' }) {
         </div>}
 
         {/* ── Contagem ─────────────────────────────────────────────────────── */}
-        {mode !== 'comercial' && (
+        {!semFiltrosPagina && (
           <p className="text-slate-400 text-xs">
             {loading
               ? 'Carregando...'
