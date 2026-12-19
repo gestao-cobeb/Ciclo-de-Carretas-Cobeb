@@ -13,6 +13,7 @@ import { supabase } from '../lib/supabase'
 import { fetchInChunks } from '../lib/dbChunk'
 import { SUBABAS } from '../lib/dashboardSubtabs'
 import { useKpiTabs, KPI_TAB_PREFIX } from '../lib/useKpiSubtabs'
+import PaginaKpi from '../components/PaginaKpi'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -3698,10 +3699,7 @@ export default function Dashboard({ mode = 'armazem' }) {
 
         {/* ── Gráficos ─────────────────────────────────────────────────────── */}
         {isKpiTab ? (
-          <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-10 text-center">
-            <h2 className="text-cobeb-text font-semibold text-base mb-1">{kpiAtual?.label ?? 'KPI'}</h2>
-            <p className="text-slate-400 text-sm">Página do KPI em construção — os gráficos padrão serão adicionados aqui.</p>
-          </div>
+          <PaginaKpi kpiId={subAba.slice(KPI_TAB_PREFIX.length)} nome={kpiAtual?.label} />
         ) : loading ? (
           <div className="flex justify-center py-20">
             <div className="w-6 h-6 border-2 border-cobeb-blue border-t-transparent rounded-full animate-spin" />
