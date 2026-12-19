@@ -2792,7 +2792,6 @@ function BlitzPlacaTooltip({ active, payload }) {
 function GraficoBlitzPlacas({ data, filtros }) {
   const { placas, motivoLabel, total } = data
   const semPlacas = placas.length === 0
-  const altura    = Math.max(220, placas.length * 40 + 40)
 
   return (
     <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-4">
@@ -2811,31 +2810,43 @@ function GraficoBlitzPlacas({ data, filtros }) {
           {motivoLabel ? 'Sem placas para este motivo no período' : 'Sem apontamentos de blitz no período'}
         </div>
       ) : (
-        <ResponsiveContainer width="100%" height={altura}>
-          <ComposedChart data={placas} layout="vertical" margin={{ top: 20, right: 56, left: 8, bottom: 4 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#BFDBFE" horizontal={false} />
+        <ResponsiveContainer width="100%" height={340}>
+          <ComposedChart data={placas} margin={{ top: 20, right: 40, left: 4, bottom: 84 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#BFDBFE" vertical={false} />
             <XAxis
-              type="number"
+              dataKey="placa"
+              tick={{ fontSize: 10, fill: '#94A3B8' }}
+              tickLine={false}
+              axisLine={{ stroke: '#BFDBFE' }}
+              angle={-35}
+              textAnchor="end"
+              interval={0}
+              height={84}
+            />
+            <YAxis
+              yAxisId="left"
+              tickFormatter={v => `${v}%`}
+              tick={{ fontSize: 10, fill: '#94A3B8' }}
+              tickLine={false}
+              axisLine={false}
+              width={40}
+            />
+            <YAxis
+              yAxisId="right"
+              orientation="right"
               domain={[0, 100]}
               tickFormatter={v => `${v}%`}
               tick={{ fontSize: 10, fill: '#94A3B8' }}
               tickLine={false}
-              axisLine={{ stroke: '#BFDBFE' }}
-            />
-            <YAxis
-              type="category"
-              dataKey="placa"
-              width={110}
-              tick={{ fontSize: 10, fill: '#1E3A6E' }}
-              tickLine={false}
               axisLine={false}
+              width={40}
             />
             <Tooltip content={<BlitzPlacaTooltip />} cursor={{ fill: '#F5F3FF' }} />
-            <Bar dataKey="pct" radius={[0, 4, 4, 0]} maxBarSize={28}>
+            <Bar yAxisId="left" dataKey="pct" radius={[4, 4, 0, 0]} maxBarSize={48}>
               {placas.map((p, i) => <Cell key={i} fill={p.cor} />)}
-              <LabelList dataKey="pct" position="right" formatter={v => fmtPct1(v)} style={{ fontSize: 9, fill: '#5B21B6', fontWeight: 600 }} />
+              <LabelList dataKey="pct" position="top" formatter={v => fmtPct1(v)} style={{ fontSize: 9, fill: '#5B21B6', fontWeight: 600 }} />
             </Bar>
-            <Line type="monotone" dataKey="acumulado" name="Acumulado" stroke="#003DA5" strokeWidth={2} dot={{ r: 3, fill: '#003DA5', strokeWidth: 0 }}>
+            <Line yAxisId="right" type="monotone" dataKey="acumulado" name="Acumulado" stroke="#003DA5" strokeWidth={2} dot={{ r: 3, fill: '#003DA5', strokeWidth: 0 }}>
               <LabelList dataKey="acumulado" position="top" formatter={v => `${v}%`} style={{ fontSize: 9, fill: '#003DA5', fontWeight: 600 }} />
             </Line>
           </ComposedChart>
