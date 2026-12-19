@@ -2780,27 +2780,27 @@ function BlitzPlacaTooltip({ active, payload }) {
     }}>
       <p style={{ fontWeight: 600, color: '#1E3A6E', marginBottom: 4 }}>{p.placa}</p>
       <p style={{ color: '#7C3AED', fontWeight: 700 }}>{fmtPct1(p.pct)} dos apontamentos</p>
-      <p style={{ color: '#94A3B8', marginTop: 2 }}>{p.qtd} apontamento{p.qtd !== 1 ? 's' : ''}</p>
+      <p style={{ color: '#94A3B8', marginTop: 2 }}>{p.qtd} apontamento{p.qtd !== 1 ? 's' : ''} · acumulado {p.acumulado}%</p>
     </div>
   )
 }
 
-// Drill do Pareto: placas que apontaram o motivo selecionado e o % de impacto
-// de cada uma sobre aquele motivo. Segue os mesmos filtros da página.
+// Drill do Pareto (horizontal): placas em barras de % (maior → menor) + linha de
+// % acumulado. Segue os mesmos filtros da página.
 function GraficoBlitzPlacas({ data, filtros }) {
   const { placas, motivoLabel, total } = data
   const semPlacas = placas.length === 0
-  const altura    = Math.max(200, placas.length * 40 + 24)
+  const altura    = Math.max(220, placas.length * 40 + 40)
 
   return (
     <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-4">
       <h2 className="text-cobeb-text font-semibold text-sm mb-1">
-        Placas por Motivo de Blitz — {motivoLabel ?? 'Todos os motivos'}
+        Pareto de Placas por Motivo de Blitz — {motivoLabel ?? 'Todos os motivos'}
       </h2>
       <p className="text-slate-400 text-xs mb-3">
         {motivoLabel
-          ? `% de impacto de cada placa sobre o motivo (${total} apontamento${total !== 1 ? 's' : ''}). Toque na barra do motivo no Pareto para voltar a todos.`
-          : `% de impacto de cada placa sobre o total de apontamentos (${total} no período). Toque num motivo do Pareto para filtrar.`}
+          ? `% de impacto de cada placa sobre o motivo (${total} apontamento${total !== 1 ? 's' : ''}) + acumulado. Toque na barra do motivo no Pareto para voltar a todos.`
+          : `% de impacto de cada placa sobre o total de apontamentos (${total} no período) + acumulado. Toque num motivo do Pareto para filtrar.`}
       </p>
       <FiltrosTags filtros={filtros} />
 
@@ -2810,7 +2810,7 @@ function GraficoBlitzPlacas({ data, filtros }) {
         </div>
       ) : (
         <ResponsiveContainer width="100%" height={altura}>
-          <BarChart data={placas} layout="vertical" margin={{ top: 4, right: 56, left: 8, bottom: 4 }}>
+          <ComposedChart data={placas} layout="vertical" margin={{ top: 20, right: 56, left: 8, bottom: 4 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#BFDBFE" horizontal={false} />
             <XAxis
               type="number"
@@ -2833,7 +2833,10 @@ function GraficoBlitzPlacas({ data, filtros }) {
               {placas.map((p, i) => <Cell key={i} fill={p.cor} />)}
               <LabelList dataKey="pct" position="right" formatter={v => fmtPct1(v)} style={{ fontSize: 9, fill: '#5B21B6', fontWeight: 600 }} />
             </Bar>
-          </BarChart>
+            <Line type="monotone" dataKey="acumulado" name="Acumulado" stroke="#003DA5" strokeWidth={2} dot={{ r: 3, fill: '#003DA5', strokeWidth: 0 }}>
+              <LabelList dataKey="acumulado" position="top" formatter={v => `${v}%`} style={{ fontSize: 9, fill: '#003DA5', fontWeight: 600 }} />
+            </Line>
+          </ComposedChart>
         </ResponsiveContainer>
       )}
     </div>
@@ -3304,6 +3307,7 @@ export default function Dashboard({ mode = 'armazem' }) {
       total++
     }
 
+    let acc = 0
     const placas = Object.entries(cont)
       .map(([placa, qtd]) => ({
         placa, qtd,
@@ -3311,6 +3315,7 @@ export default function Dashboard({ mode = 'armazem' }) {
         cor: placa === 'Sem placa' ? '#94A3B8' : '#7C3AED',
       }))
       .sort((a, b) => b.qtd - a.qtd)
+      .map(d => { acc += d.pct; return { ...d, acumulado: Math.round(acc) } })
 
     const motivoLabel = blitzMotivoSel ? (label[blitzMotivoSel] ?? 'Sem motivo') : null
     return { placas, motivoLabel, total }
