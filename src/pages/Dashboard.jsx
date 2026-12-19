@@ -2688,6 +2688,83 @@ function GraficoAderenciaBlitz({ data, filtros }) {
   )
 }
 
+function ParetoBlitzTooltip({ active, payload }) {
+  if (!active || !payload?.length) return null
+  const p = payload[0].payload
+  return (
+    <div style={{
+      background: '#fff', border: '1px solid #BFDBFE',
+      borderRadius: 12, padding: '10px 14px', fontSize: 12, boxShadow: '0 4px 12px rgba(0,0,0,.08)',
+    }}>
+      <p style={{ fontWeight: 600, color: '#1E3A6E', marginBottom: 4 }}>{p.motivo}</p>
+      <p style={{ color: '#7C3AED', fontWeight: 700 }}>{fmtPct1(p.pct)} dos apontamentos</p>
+      <p style={{ color: '#94A3B8', marginTop: 2 }}>{p.qtd} apontamento{p.qtd !== 1 ? 's' : ''} · acumulado {p.acumulado}%</p>
+    </div>
+  )
+}
+
+// Pareto: barras = % de cada motivo (maior → menor) + linha de % acumulado.
+function GraficoParetoBlitz({ data, filtros }) {
+  const semDados = !data.length
+
+  return (
+    <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-4">
+      <h2 className="text-cobeb-text font-semibold text-sm mb-1">
+        Pareto — Maiores Motivos de Apontamento de Blitz
+      </h2>
+      <p className="text-slate-400 text-xs mb-3">% de cada motivo sobre o total de apontamentos (com anomalia) + acumulado.</p>
+      <FiltrosTags filtros={filtros} />
+
+      {semDados ? (
+        <div className="flex items-center justify-center h-52 text-slate-400 text-sm">
+          Sem apontamentos de blitz no período
+        </div>
+      ) : (
+        <ResponsiveContainer width="100%" height={340}>
+          <ComposedChart data={data} margin={{ top: 20, right: 40, left: 4, bottom: 84 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#BFDBFE" vertical={false} />
+            <XAxis
+              dataKey="motivo"
+              tick={{ fontSize: 10, fill: '#94A3B8' }}
+              tickLine={false}
+              axisLine={{ stroke: '#BFDBFE' }}
+              angle={-35}
+              textAnchor="end"
+              interval={0}
+              height={84}
+            />
+            <YAxis
+              yAxisId="left"
+              tickFormatter={v => `${v}%`}
+              tick={{ fontSize: 10, fill: '#94A3B8' }}
+              tickLine={false}
+              axisLine={false}
+              width={40}
+            />
+            <YAxis
+              yAxisId="right"
+              orientation="right"
+              domain={[0, 100]}
+              tickFormatter={v => `${v}%`}
+              tick={{ fontSize: 10, fill: '#94A3B8' }}
+              tickLine={false}
+              axisLine={false}
+              width={40}
+            />
+            <Tooltip content={<ParetoBlitzTooltip />} cursor={{ fill: '#F5F3FF' }} />
+            <Bar yAxisId="left" dataKey="pct" name="% dos apontamentos" fill="#7C3AED" radius={[4, 4, 0, 0]} maxBarSize={48}>
+              <LabelList dataKey="pct" position="top" formatter={v => fmtPct1(v)} style={{ fontSize: 9, fill: '#5B21B6', fontWeight: 600 }} />
+            </Bar>
+            <Line yAxisId="right" type="monotone" dataKey="acumulado" name="Acumulado" stroke="#003DA5" strokeWidth={2} dot={{ r: 3, fill: '#003DA5', strokeWidth: 0 }}>
+              <LabelList dataKey="acumulado" position="top" formatter={v => `${v}%`} style={{ fontSize: 9, fill: '#003DA5', fontWeight: 600 }} />
+            </Line>
+          </ComposedChart>
+        </ResponsiveContainer>
+      )}
+    </div>
+  )
+}
+
 // ── Estilos ───────────────────────────────────────────────────────────────────
 
 const selCls   = 'bg-white border border-cobeb-border rounded-xl px-3 py-2 text-cobeb-text text-xs focus:outline-none focus:border-cobeb-blue appearance-none cursor-pointer w-full'
@@ -2714,6 +2791,8 @@ export default function Dashboard({ mode = 'armazem' }) {
   const [realizadoViagens,    setRealizadoViagens]    = useState([])
   const [rawPeds,             setRawPeds]             = useState([])
   const [tarefasBlitz,        setTarefasBlitz]        = useState([])
+  const [blitzApontamentos,   setBlitzApontamentos]   = useState([])   // { tarefa_id, motivo_id } p/ o Pareto de motivos
+  const [motivosBlitz,        setMotivosBlitz]        = useState([])   // { id, descricao } — rótulos dos motivos de blitz
   const [precosMap,           setPrecosMap]           = useState({ Pratic: {}, Cheia: {} })
   const [catMap,              setCatMap]              = useState({})
   const [furoJustMap,         setFuroJustMap]         = useState({})   // pedido_id (furo) -> { motivo_id, cavalo_id }
@@ -2741,7 +2820,7 @@ export default function Dashboard({ mode = 'armazem' }) {
   // opções dos selects — carregadas uma vez
   useEffect(() => {
     async function loadOpts() {
-      const [{ data: u }, { data: f }, { data: c }, { data: turnData }, { data: todoCav }, { data: todoCar }, { data: precosData }, { data: motData }] = await Promise.all([
+      const [{ data: u }, { data: f }, { data: c }, { data: turnData }, { data: todoCav }, { data: todoCar }, { data: precosData }, { data: motData }, { data: motBlitzData }] = await Promise.all([
         supabase.from('unidades').select('id, nome').eq('tipo', 'revenda').eq('ativo', true).order('nome'),
         supabase.from('unidades').select('id, nome, codigo_ambev').eq('tipo', 'fabrica').eq('ativo', true).order('nome'),
         supabase.from('cavalos').select('id, placa, tipo').eq('ativo', true).order('placa'),
@@ -2751,6 +2830,8 @@ export default function Dashboard({ mode = 'armazem' }) {
         supabase.from('precos_fabrica').select('codigo, tabela, preco_total, data_vigencia, data_fim_vigencia').not('data_vigencia', 'is', null).order('data_vigencia', { ascending: false }).limit(100000),
         // Motivos de furo — TODOS (inclusive inativos) p/ mapear responsabilidade de justificativas antigas
         supabase.from('motivos_furo').select('id, descricao, responsabilidade'),
+        // Motivos de blitz — rótulos do Pareto de apontamentos
+        supabase.from('motivos_blitz').select('id, descricao'),
       ])
       if (u) setOptUnidades(u)
       if (f) setOptFabricas(f)
@@ -2758,6 +2839,7 @@ export default function Dashboard({ mode = 'armazem' }) {
       if (todoCav) setTodoCavalos(todoCav)
       if (todoCar) setTodaCarretas(todoCar)
       if (motData) setMotivosFuro(motData)
+      if (motBlitzData) setMotivosBlitz(motBlitzData)
       if (turnData) {
         const tMap = {}
         turnData.forEach(t => {
@@ -2853,7 +2935,7 @@ export default function Dashboard({ mode = 'armazem' }) {
   async function carregar() {
     setLoading(true)
 
-    const [{ data: vData }, { data: rawPedsData }, { data: realizadoRaw }, { data: tarefasData }] = await Promise.all([
+    const [{ data: vData }, { data: rawPedsData }, { data: realizadoRaw }, { data: tarefasData }, { data: apontData }] = await Promise.all([
       supabase
         .from('viagens')
         .select(`
@@ -2893,6 +2975,15 @@ export default function Dashboard({ mode = 'armazem' }) {
         .not('viagem_id', 'is', null)
         .gte('created_at', dataInicio + 'T00:00:00')
         .lte('created_at', dataFim + 'T23:59:59'),
+      // Apontamentos de blitz COM anomalia no período — fonte do Pareto de motivos
+      supabase
+        .from('blitz_apontamentos')
+        .select('tarefa_id, motivo_id, created_at')
+        .eq('sem_anomalia', false)
+        .not('motivo_id', 'is', null)
+        .gte('created_at', dataInicio + 'T00:00:00')
+        .lte('created_at', dataFim + 'T23:59:59')
+        .limit(100000),
     ])
 
     const ppdMap = {}
@@ -2919,6 +3010,7 @@ export default function Dashboard({ mode = 'armazem' }) {
     setFuroJustMap(jMap)
     setRealizadoViagens(realizadoRaw ?? [])
     setTarefasBlitz(tarefasData ?? [])
+    setBlitzApontamentos(apontData ?? [])
 
     // catálogo carregado sob demanda: só os SKUs do período atual
     const uniqueSkus = [...new Set((rawPedsData ?? []).map(p => p.cod_produto).filter(Boolean))]
@@ -3088,6 +3180,27 @@ export default function Dashboard({ mode = 'armazem' }) {
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([day, counts]) => ({ day, ...counts }))
   }, [rows, tarefasBlitz, filtroAgrupamento])
+
+  // Pareto dos motivos de apontamento de blitz: conta os apontamentos (com
+  // anomalia) por motivo, do maior para o menor em % do total, + % acumulado.
+  // Usa a mesma base filtrada do Viagens vs Blitz (tarefas das viagens do período/unidade).
+  const dadosParetoBlitz = useMemo(() => {
+    const rowIds = new Set(rows.map(v => v.id))
+    const tfIds  = new Set(tarefasBlitz.filter(t => t.viagem_id && rowIds.has(t.viagem_id)).map(t => t.id))
+    const label  = Object.fromEntries(motivosBlitz.map(m => [m.id, m.descricao]))
+    const cont = {}
+    for (const a of blitzApontamentos) {
+      if (!a.motivo_id || !tfIds.has(a.tarefa_id)) continue
+      cont[a.motivo_id] = (cont[a.motivo_id] ?? 0) + 1
+    }
+    const total = Object.values(cont).reduce((s, n) => s + n, 0)
+    if (!total) return []
+    let acc = 0
+    return Object.entries(cont)
+      .map(([id, qtd]) => ({ motivo: label[id] ?? 'Sem motivo', qtd, pct: qtd / total * 100 }))
+      .sort((a, b) => b.qtd - a.qtd)
+      .map(d => { acc += d.pct; return { ...d, acumulado: Math.round(acc) } })
+  }, [rows, tarefasBlitz, blitzApontamentos, motivosBlitz])
 
   const dadosOciosidade = useMemo(() => {
     // Placas que passaram em todos os filtros ativos (inclusive unidade)
@@ -3498,6 +3611,7 @@ export default function Dashboard({ mode = 'armazem' }) {
               <>
                 <GraficoViagemVsBlitz data={dadosViagemVsBlitz} filtros={descFiltros} />
                 <GraficoAderenciaBlitz data={dadosViagemVsBlitz} filtros={descFiltros} />
+                <GraficoParetoBlitz data={dadosParetoBlitz} filtros={descFiltros} />
               </>
             )}
             {mode === 'puxada' && subAba === 'estoque' && (
