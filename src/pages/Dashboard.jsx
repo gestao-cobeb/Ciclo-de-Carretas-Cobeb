@@ -6,10 +6,12 @@ import {
   PieChart, Pie, Cell,
 } from 'recharts'
 import { X, SlidersHorizontal, ChevronLeft, ChevronRight } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
 import DashboardLayout from '../components/DashboardLayout'
 import GraficosAgenteMarcacao from '../components/GraficosAgenteMarcacao'
 import { supabase } from '../lib/supabase'
 import { fetchInChunks } from '../lib/dbChunk'
+import { SUBABAS } from '../lib/dashboardSubtabs'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -2593,21 +2595,6 @@ const LABEL_AGRUP = { dia: 'por Dia', semana: 'por Semana', mes: 'por Mês', ano
 
 // ── Componente principal ──────────────────────────────────────────────────────
 
-// Sub-guias por modo — separam os gráficos de cada Dashboard em abas internas
-// para não empilhar tudo numa rolagem só. Comercial e Volume não usam (telas enxutas).
-const SUBABAS = {
-  armazem: [
-    { id: 'tempos',   label: 'Tempos' },
-    { id: 'chegadas', label: 'Chegadas & Blitz' },
-  ],
-  puxada: [
-    { id: 'estoque',      label: 'Estoque' },
-    { id: 'furo',         label: 'Furo' },
-    { id: 'planejamento', label: 'Planejamento' },
-    { id: 'frota',        label: 'Frota' },
-  ],
-}
-
 export default function Dashboard({ mode = 'armazem' }) {
   // dados
   const [viagens,             setViagens]             = useState([])
@@ -3221,8 +3208,9 @@ export default function Dashboard({ mode = 'armazem' }) {
   const temFiltro   = filtroUnidade || filtroFrota || filtroFabrica || filtroCavalo || filtroTurno || filtroEntradaManual
   const datesLocked = filtroAgrupamento !== 'dia'
   const [filtrosVisiveis, setFiltrosVisiveis] = useState(true)
-  // abre sempre na primeira sub-guia do modo; mode é fixo por rota (remonta ao trocar)
-  const [subAba, setSubAba] = useState(() => SUBABAS[mode]?.[0]?.id ?? null)
+  // sub-guia ativa vem da URL (?sub=), setada pelo menu lateral; sem ela, a primeira
+  const [searchParams] = useSearchParams()
+  const subAba = searchParams.get('sub') || SUBABAS[mode]?.[0]?.id || null
 
   function resetFiltros() {
     setFiltroUnidade(''); setFiltroFrota(''); setFiltroFabrica(''); setFiltroCavalo(''); setFiltroTurno('')
@@ -3359,22 +3347,6 @@ export default function Dashboard({ mode = 'armazem' }) {
                 ? `${rows.length} entrada${rows.length !== 1 ? 's' : ''} manual${rows.length !== 1 ? 's' : ''} no período`
                 : `${rows.length} viagem${rows.length !== 1 ? 's' : ''} no período`}
           </p>
-        )}
-
-        {/* ── Sub-guias (Armazém / Puxada) ─────────────────────────────────── */}
-        {!loading && SUBABAS[mode] && (
-          <div className="flex flex-wrap gap-1.5">
-            {SUBABAS[mode].map(({ id, label }) => (
-              <button key={id} onClick={() => setSubAba(id)}
-                className={`px-4 py-2 rounded-xl text-xs font-semibold border transition-colors ${
-                  subAba === id
-                    ? 'bg-cobeb-navy text-white border-cobeb-navy'
-                    : 'bg-white text-slate-500 border-cobeb-border hover:border-cobeb-blue/40'
-                }`}>
-                {label}
-              </button>
-            ))}
-          </div>
         )}
 
         {/* ── Gráficos ─────────────────────────────────────────────────────── */}

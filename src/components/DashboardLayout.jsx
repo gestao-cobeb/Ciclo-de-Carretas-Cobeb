@@ -1,25 +1,34 @@
 import { useState } from 'react'
-import { useNavigate, useLocation } from 'react-router-dom'
+import { useNavigate, useLocation, useSearchParams } from 'react-router-dom'
 import {
   LogOut, LayoutGrid,
   ChevronLeft, ChevronRight, PanelLeftClose, PanelLeftOpen,
   Warehouse, Truck, TrendingUp, BarChart3,
 } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
+import { SUBABAS } from '../lib/dashboardSubtabs'
 
 export default function DashboardLayout({ children }) {
   const { profile, signOut, setModoVisao } = useAuth()
   const navigate  = useNavigate()
   const location  = useLocation()
+  const [searchParams] = useSearchParams()
   const [collapsed, setCollapsed] = useState(true)
   const [hidden,    setHidden]    = useState(false)
 
   const dashboardItems = [
-    { path: '/dashboard',            icon: Warehouse,  label: 'Armazém'   },
-    { path: '/dashboard-puxada',     icon: Truck,      label: 'Puxada'    },
-    { path: '/dashboard-comercial',  icon: TrendingUp, label: 'Comercial' },
-    { path: '/dashboard-volume',     icon: BarChart3,  label: 'Volume'    },
+    { path: '/dashboard',            mode: 'armazem',   icon: Warehouse,  label: 'Armazém'   },
+    { path: '/dashboard-puxada',     mode: 'puxada',    icon: Truck,      label: 'Puxada'    },
+    { path: '/dashboard-comercial',  mode: 'comercial', icon: TrendingUp, label: 'Comercial' },
+    { path: '/dashboard-volume',     mode: 'volume',    icon: BarChart3,  label: 'Volume'    },
   ]
+
+  // guia-mãe ativa e sua sub-guia atual (?sub= ou a primeira da lista)
+  const activeItem = dashboardItems.find(i => i.path === location.pathname)
+  const activeSubs = SUBABAS[activeItem?.mode] ?? []
+  const subAtiva   = searchParams.get('sub') || activeSubs[0]?.id
+  // guia com sub-guias força o menu aberto para caber a árvore
+  const showExpanded = !collapsed || activeSubs.length > 0
 
   const pageTitle =
     location.pathname === '/dashboard-puxada'    ? 'Dashboard Puxada'    :
@@ -82,29 +91,51 @@ export default function DashboardLayout({ children }) {
 
         {/* Sidebar esquerdo */}
         {!hidden && (
-          <aside className={`${collapsed ? 'w-16' : 'w-48'} shrink-0 bg-cobeb-navy border-r border-blue-800 flex flex-col transition-all duration-200`}>
+          <aside className={`${showExpanded ? 'w-48' : 'w-16'} shrink-0 bg-cobeb-navy border-r border-blue-800 flex flex-col transition-all duration-200`}>
 
             {/* Itens de navegação */}
             <nav className="flex-1 py-3 flex flex-col gap-0.5 px-2 overflow-y-auto">
 
-              {dashboardItems.map(({ path, icon: Icon, label }) => {
+              {dashboardItems.map(({ path, mode, icon: Icon, label }) => {
                 const active = location.pathname === path
+                const subs   = SUBABAS[mode] ?? []
                 return (
-                  <button
-                    key={path}
-                    onClick={() => navigate(path)}
-                    title={label}
-                    className={`w-full flex items-center gap-3 ${!collapsed ? 'pl-4 pr-2' : 'px-2'} py-2.5 rounded-xl transition-colors ${
-                      active
-                        ? 'bg-white/10 text-cobeb-yellow'
-                        : 'text-blue-300/60 hover:text-blue-200 hover:bg-white/10'
-                    }`}
-                  >
-                    <Icon size={20} className="shrink-0" />
-                    {!collapsed && (
-                      <span className="text-xs font-semibold truncate">{label}</span>
+                  <div key={path}>
+                    <button
+                      onClick={() => navigate(path)}
+                      title={label}
+                      className={`w-full flex items-center gap-3 ${showExpanded ? 'pl-4 pr-2' : 'px-2'} py-2.5 rounded-xl transition-colors ${
+                        active
+                          ? 'bg-white/10 text-cobeb-yellow'
+                          : 'text-blue-300/60 hover:text-blue-200 hover:bg-white/10'
+                      }`}
+                    >
+                      <Icon size={20} className="shrink-0" />
+                      {showExpanded && (
+                        <span className="text-xs font-semibold truncate">{label}</span>
+                      )}
+                    </button>
+
+                    {/* Sub-guias: só da guia-mãe ativa, com o menu aberto */}
+                    {active && showExpanded && subs.length > 0 && (
+                      <div className="mt-0.5 mb-1 ml-5 pl-3 border-l border-blue-800/70 flex flex-col gap-0.5">
+                        {subs.map(({ id, label: subLabel }) => (
+                          <button
+                            key={id}
+                            onClick={() => navigate(`${path}?sub=${id}`)}
+                            title={subLabel}
+                            className={`w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-semibold truncate transition-colors ${
+                              subAtiva === id
+                                ? 'bg-cobeb-yellow/15 text-cobeb-yellow'
+                                : 'text-blue-300/60 hover:text-blue-200 hover:bg-white/10'
+                            }`}
+                          >
+                            {subLabel}
+                          </button>
+                        ))}
+                      </div>
                     )}
-                  </button>
+                  </div>
                 )
               })}
             </nav>
