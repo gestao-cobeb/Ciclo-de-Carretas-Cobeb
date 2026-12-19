@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
-import { LayoutDashboard, BarChart2, Truck, ClipboardList, Shield, Monitor, LogOut, Wifi, Table2, Users, FileSpreadsheet, Forklift, RotateCcw, Beer, AlertTriangle, PackageSearch, ShoppingCart, CalendarRange } from 'lucide-react'
+import { LayoutDashboard, BarChart2, Truck, ClipboardList, Shield, Monitor, LogOut, Wifi, Table2, Users, FileSpreadsheet, Forklift, RotateCcw, Beer, AlertTriangle, PackageSearch, ShoppingCart, CalendarRange, TrendingUp } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 import { supabase } from '../lib/supabase'
 
@@ -181,6 +181,17 @@ export const MODULOS = [
     borda: 'border-violet-600/30',
     texto: 'text-violet-700',
     fundo: 'bg-violet-600/5 hover:bg-violet-600/10',
+  },
+  {
+    key:   'kpis_puxada',
+    rota:  '/kpis-puxada',
+    label: 'KPIs de Puxada',
+    desc:  'Metas e resultados mensais dos indicadores por CD',
+    Icon:  TrendingUp,
+    cor:   'bg-cyan-600',
+    borda: 'border-cyan-600/30',
+    texto: 'text-cyan-700',
+    fundo: 'bg-cyan-600/5 hover:bg-cyan-600/10',
   },
 ]
 

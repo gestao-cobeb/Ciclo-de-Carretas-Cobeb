@@ -28,6 +28,7 @@ import JustificativaFuro from './pages/JustificativaFuro'
 import AgenteMarcacao from './pages/AgenteMarcacao'
 import SolicitacaoComercial from './pages/SolicitacaoComercial'
 import Sazonalidade from './pages/Sazonalidade'
+import KpisPuxada from './pages/KpisPuxada'
 
 // Perfis que têm acesso a qualquer guia do dashboard — adicione aqui para garantir
 // que novas guias fiquem acessíveis sem mudança adicional nas rotas.
@@ -58,6 +59,7 @@ const MODO_ROTA = {
   agente_marcacao: '/agente-marcacao',
   solicitacao_comercial: '/solicitacao-comercial',
   sazonalidade: '/sazonalidade',
+  kpis_puxada: '/kpis-puxada',
 }
 
 function Spinner() {
@@ -168,6 +170,9 @@ function AppRoutes() {
       />
       <Route path="/sazonalidade"
         element={<ProtectedRoute allowedRoles={['admin']}><Sazonalidade /></ProtectedRoute>}
+      />
+      <Route path="/kpis-puxada"
+        element={<ProtectedRoute allowedRoles={['admin']}><KpisPuxada /></ProtectedRoute>}
       />
 
       <Route path="/"  element={<Navigate to={home} replace />} />
