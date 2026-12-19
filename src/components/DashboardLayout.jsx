@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 import { SUBABAS } from '../lib/dashboardSubtabs'
+import { useKpiTabs } from '../lib/useKpiSubtabs'
 
 export default function DashboardLayout({ children }) {
   const { profile, signOut, setModoVisao } = useAuth()
@@ -15,6 +16,10 @@ export default function DashboardLayout({ children }) {
   const [searchParams] = useSearchParams()
   const [collapsed, setCollapsed] = useState(true)
   const [hidden,    setHidden]    = useState(false)
+  const kpiTabs = useKpiTabs()
+
+  // Puxada ganha uma sub-guia por KPI cadastrado, depois das fixas.
+  const subsFor = mode => (mode === 'puxada' ? [...(SUBABAS.puxada ?? []), ...kpiTabs] : (SUBABAS[mode] ?? []))
 
   const dashboardItems = [
     { path: '/dashboard',            mode: 'armazem',   icon: Warehouse,  label: 'Armazém'   },
@@ -25,7 +30,7 @@ export default function DashboardLayout({ children }) {
 
   // guia-mãe ativa e sua sub-guia atual (?sub= ou a primeira da lista)
   const activeItem = dashboardItems.find(i => i.path === location.pathname)
-  const activeSubs = SUBABAS[activeItem?.mode] ?? []
+  const activeSubs = subsFor(activeItem?.mode)
   const subAtiva   = searchParams.get('sub') || activeSubs[0]?.id
   // guia com sub-guias força o menu aberto para caber a árvore
   const showExpanded = !collapsed || activeSubs.length > 0
@@ -98,7 +103,7 @@ export default function DashboardLayout({ children }) {
 
               {dashboardItems.map(({ path, mode, icon: Icon, label }) => {
                 const active = location.pathname === path
-                const subs   = SUBABAS[mode] ?? []
+                const subs   = subsFor(mode)
                 return (
                   <div key={path}>
                     <button

@@ -12,6 +12,7 @@ import GraficosAgenteMarcacao from '../components/GraficosAgenteMarcacao'
 import { supabase } from '../lib/supabase'
 import { fetchInChunks } from '../lib/dbChunk'
 import { SUBABAS } from '../lib/dashboardSubtabs'
+import { useKpiTabs, KPI_TAB_PREFIX } from '../lib/useKpiSubtabs'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -3549,6 +3550,11 @@ export default function Dashboard({ mode = 'armazem' }) {
   const [searchParams] = useSearchParams()
   const subAba = searchParams.get('sub') || SUBABAS[mode]?.[0]?.id || null
 
+  // Sub-guias dinâmicas: uma por KPI cadastrado (só no Dashboard Puxada).
+  const kpiTabs  = useKpiTabs()
+  const isKpiTab = mode === 'puxada' && !!subAba?.startsWith(KPI_TAB_PREFIX)
+  const kpiAtual = isKpiTab ? kpiTabs.find(t => t.id === subAba) : null
+
   function resetFiltros() {
     setFiltroUnidade(''); setFiltroFrota(''); setFiltroFabrica(''); setFiltroCavalo(''); setFiltroTurno('')
     setFiltroEntradaManual(false)
@@ -3558,7 +3564,7 @@ export default function Dashboard({ mode = 'armazem' }) {
 
   // Filtros da página não se aplicam à sub-guia Estoque (o GraficosAgenteMarcacao
   // tem filtros próprios) nem ao modo Comercial — ocultamos neles para não confundir.
-  const semFiltrosPagina = mode === 'comercial' || (mode === 'puxada' && subAba === 'estoque')
+  const semFiltrosPagina = mode === 'comercial' || (mode === 'puxada' && subAba === 'estoque') || isKpiTab
 
   return (
     <DashboardLayout>
@@ -3691,7 +3697,12 @@ export default function Dashboard({ mode = 'armazem' }) {
         )}
 
         {/* ── Gráficos ─────────────────────────────────────────────────────── */}
-        {loading ? (
+        {isKpiTab ? (
+          <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-10 text-center">
+            <h2 className="text-cobeb-text font-semibold text-base mb-1">{kpiAtual?.label ?? 'KPI'}</h2>
+            <p className="text-slate-400 text-sm">Página do KPI em construção — os gráficos padrão serão adicionados aqui.</p>
+          </div>
+        ) : loading ? (
           <div className="flex justify-center py-20">
             <div className="w-6 h-6 border-2 border-cobeb-blue border-t-transparent rounded-full animate-spin" />
           </div>
