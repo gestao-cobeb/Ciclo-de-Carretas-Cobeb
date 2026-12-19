@@ -10,6 +10,9 @@ const ANO_ATUAL = AGORA.getFullYear()
 const MES_ATUAL = AGORA.getMonth() + 1
 const TOTAL = 'TOTAL' // sentinela da unidade "Total (consolidado)" = unidade_id NULL
 
+// Lista padronizada de unidades de medida (sufixo exibido junto do valor).
+const UNIDADES_MEDIDA = ['%', 'hl', 'plt', 'cx', 'un', 'R$', 'kg', 'dias', 'h', 'min']
+
 // pt-BR: aceita vírgula decimal e ponto de milhar. Vazio -> null.
 function parseNum(raw) {
   if (raw == null) return null
@@ -149,6 +152,7 @@ export default function KpisPuxada() {
   async function salvarDef(kpiId, patch) {
     const { error } = await supabase.from('kpis_puxada').update(patch).eq('id', kpiId)
     if (error) { setErro(error.message); return false }
+    setKpis(p => p.map(k => (k.id === kpiId ? { ...k, ...patch } : k)))
     return true
   }
 
@@ -311,9 +315,12 @@ export default function KpisPuxada() {
                     </td>
                     <td className="px-1 py-1 text-center">
                       {amplo ? (
-                        <input defaultValue={k.unidade_medida ?? ''}
-                          onBlur={e => { const v = e.target.value.trim(); if (v !== (k.unidade_medida ?? '')) salvarDef(k.id, { unidade_medida: v || null }) }}
-                          className="w-10 text-center bg-transparent px-1 py-1 rounded focus:outline-none focus:bg-cobeb-sky/60 text-slate-600" />
+                        <select value={k.unidade_medida ?? ''}
+                          onChange={e => salvarDef(k.id, { unidade_medida: e.target.value || null })}
+                          className="bg-transparent text-[11px] text-slate-600 focus:outline-none">
+                          <option value="">—</option>
+                          {UNIDADES_MEDIDA.map(u => <option key={u} value={u}>{u}</option>)}
+                        </select>
                       ) : <span className="text-slate-500">{suf || '—'}</span>}
                     </td>
                     <td className="px-1 py-1">
