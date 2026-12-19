@@ -4,8 +4,8 @@
 // sem o parâmetro, vale a primeira da lista.
 export const SUBABAS = {
   armazem: [
-    { id: 'tempos',   label: 'Tempos' },
-    { id: 'chegadas', label: 'Chegadas & Blitz' },
+    { id: 'tempos', label: 'Tempos e Chegada' },
+    { id: 'blitz',  label: 'Blitz de Puxada' },
   ],
   puxada: [
     { id: 'estoque',      label: 'Estoque' },

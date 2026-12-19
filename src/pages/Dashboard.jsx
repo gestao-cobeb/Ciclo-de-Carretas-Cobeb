@@ -3382,11 +3382,11 @@ export default function Dashboard({ mode = 'armazem' }) {
                   color="#EF4444"
                   filtros={descFiltros}
                 />
+                <GraficoHistograma data={dadosHistograma} filtros={descFiltros} />
               </>
             )}
-            {mode === 'armazem' && subAba === 'chegadas' && (
+            {mode === 'armazem' && subAba === 'blitz' && (
               <>
-                <GraficoHistograma data={dadosHistograma} filtros={descFiltros} />
                 <GraficoViagemVsBlitz data={dadosViagemVsBlitz} filtros={descFiltros} />
               </>
             )}
