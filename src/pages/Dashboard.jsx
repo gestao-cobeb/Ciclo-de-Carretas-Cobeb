@@ -2779,7 +2779,7 @@ function BlitzPlacaTooltip({ active, payload }) {
       borderRadius: 12, padding: '10px 14px', fontSize: 12, boxShadow: '0 4px 12px rgba(0,0,0,.08)',
     }}>
       <p style={{ fontWeight: 600, color: '#1E3A6E', marginBottom: 4 }}>{p.placa}</p>
-      <p style={{ color: '#7C3AED', fontWeight: 700 }}>{fmtPct1(p.pct)} do motivo</p>
+      <p style={{ color: '#7C3AED', fontWeight: 700 }}>{fmtPct1(p.pct)} dos apontamentos</p>
       <p style={{ color: '#94A3B8', marginTop: 2 }}>{p.qtd} apontamento{p.qtd !== 1 ? 's' : ''}</p>
     </div>
   )
@@ -2789,29 +2789,24 @@ function BlitzPlacaTooltip({ active, payload }) {
 // de cada uma sobre aquele motivo. Segue os mesmos filtros da página.
 function GraficoBlitzPlacas({ data, filtros }) {
   const { placas, motivoLabel, total } = data
-  const semMotivo = !motivoLabel
   const semPlacas = placas.length === 0
   const altura    = Math.max(200, placas.length * 40 + 24)
 
   return (
     <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-4">
       <h2 className="text-cobeb-text font-semibold text-sm mb-1">
-        Placas por Motivo de Blitz{motivoLabel ? ` — ${motivoLabel}` : ''}
+        Placas por Motivo de Blitz — {motivoLabel ?? 'Todos os motivos'}
       </h2>
       <p className="text-slate-400 text-xs mb-3">
-        {semMotivo
-          ? 'Toque numa barra do Pareto acima para ver as placas do motivo e o % de impacto de cada uma.'
-          : `% de impacto de cada placa sobre o motivo (${total} apontamento${total !== 1 ? 's' : ''}).`}
+        {motivoLabel
+          ? `% de impacto de cada placa sobre o motivo (${total} apontamento${total !== 1 ? 's' : ''}). Toque na barra do motivo no Pareto para voltar a todos.`
+          : `% de impacto de cada placa sobre o total de apontamentos (${total} no período). Toque num motivo do Pareto para filtrar.`}
       </p>
       <FiltrosTags filtros={filtros} />
 
-      {semMotivo ? (
+      {semPlacas ? (
         <div className="flex items-center justify-center h-52 text-slate-400 text-sm">
-          Nenhum motivo selecionado
-        </div>
-      ) : semPlacas ? (
-        <div className="flex items-center justify-center h-52 text-slate-400 text-sm">
-          Sem placas para este motivo no período
+          {motivoLabel ? 'Sem placas para este motivo no período' : 'Sem apontamentos de blitz no período'}
         </div>
       ) : (
         <ResponsiveContainer width="100%" height={altura}>
@@ -3285,11 +3280,11 @@ export default function Dashboard({ mode = 'armazem' }) {
 
   // Drill do Pareto: ao clicar num motivo, mostra as placas que o apontaram e o
   // % de impacto de cada uma SOBRE AQUELE MOTIVO (apontamentos da placa ÷ total
-  // de apontamentos do motivo). Mesma base filtrada do Pareto (tarefas das
-  // viagens do período/unidade). Placa vem da viagem da tarefa do apontamento.
+  // de apontamentos do motivo). Sem motivo selecionado, acumula TODOS os motivos
+  // (apontamentos da placa ÷ total geral). Mesma base filtrada do Pareto (tarefas
+  // das viagens do período/unidade). Placa vem da viagem da tarefa do apontamento.
   const dadosBlitzPlacas = useMemo(() => {
     const label = Object.fromEntries(motivosBlitz.map(m => [m.id, m.descricao]))
-    if (!blitzMotivoSel) return { placas: [], motivoLabel: null, total: 0 }
 
     const rowIds      = new Set(rows.map(v => v.id))
     const placaViagem = {}
@@ -3302,7 +3297,7 @@ export default function Dashboard({ mode = 'armazem' }) {
     const cont = {}
     let total = 0
     for (const a of blitzApontamentos) {
-      if (a.motivo_id !== blitzMotivoSel) continue
+      if (blitzMotivoSel && a.motivo_id !== blitzMotivoSel) continue
       if (!(a.tarefa_id in placaTarefa)) continue
       const placa = placaTarefa[a.tarefa_id]
       cont[placa] = (cont[placa] ?? 0) + 1
@@ -3317,7 +3312,8 @@ export default function Dashboard({ mode = 'armazem' }) {
       }))
       .sort((a, b) => b.qtd - a.qtd)
 
-    return { placas, motivoLabel: label[blitzMotivoSel] ?? 'Sem motivo', total }
+    const motivoLabel = blitzMotivoSel ? (label[blitzMotivoSel] ?? 'Sem motivo') : null
+    return { placas, motivoLabel, total }
   }, [rows, tarefasBlitz, blitzApontamentos, blitzMotivoSel, motivosBlitz])
 
   const dadosOciosidade = useMemo(() => {
