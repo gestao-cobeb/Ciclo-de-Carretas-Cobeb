@@ -2593,6 +2593,21 @@ const LABEL_AGRUP = { dia: 'por Dia', semana: 'por Semana', mes: 'por Mês', ano
 
 // ── Componente principal ──────────────────────────────────────────────────────
 
+// Sub-guias por modo — separam os gráficos de cada Dashboard em abas internas
+// para não empilhar tudo numa rolagem só. Comercial e Volume não usam (telas enxutas).
+const SUBABAS = {
+  armazem: [
+    { id: 'tempos',   label: 'Tempos' },
+    { id: 'chegadas', label: 'Chegadas & Blitz' },
+  ],
+  puxada: [
+    { id: 'estoque',      label: 'Estoque' },
+    { id: 'furo',         label: 'Furo' },
+    { id: 'planejamento', label: 'Planejamento' },
+    { id: 'frota',        label: 'Frota' },
+  ],
+}
+
 export default function Dashboard({ mode = 'armazem' }) {
   // dados
   const [viagens,             setViagens]             = useState([])
@@ -3206,6 +3221,8 @@ export default function Dashboard({ mode = 'armazem' }) {
   const temFiltro   = filtroUnidade || filtroFrota || filtroFabrica || filtroCavalo || filtroTurno || filtroEntradaManual
   const datesLocked = filtroAgrupamento !== 'dia'
   const [filtrosVisiveis, setFiltrosVisiveis] = useState(true)
+  // abre sempre na primeira sub-guia do modo; mode é fixo por rota (remonta ao trocar)
+  const [subAba, setSubAba] = useState(() => SUBABAS[mode]?.[0]?.id ?? null)
 
   function resetFiltros() {
     setFiltroUnidade(''); setFiltroFrota(''); setFiltroFabrica(''); setFiltroCavalo(''); setFiltroTurno('')
@@ -3344,6 +3361,22 @@ export default function Dashboard({ mode = 'armazem' }) {
           </p>
         )}
 
+        {/* ── Sub-guias (Armazém / Puxada) ─────────────────────────────────── */}
+        {!loading && SUBABAS[mode] && (
+          <div className="flex flex-wrap gap-1.5">
+            {SUBABAS[mode].map(({ id, label }) => (
+              <button key={id} onClick={() => setSubAba(id)}
+                className={`px-4 py-2 rounded-xl text-xs font-semibold border transition-colors ${
+                  subAba === id
+                    ? 'bg-cobeb-navy text-white border-cobeb-navy'
+                    : 'bg-white text-slate-500 border-cobeb-border hover:border-cobeb-blue/40'
+                }`}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* ── Gráficos ─────────────────────────────────────────────────────── */}
         {loading ? (
           <div className="flex justify-center py-20">
@@ -3351,7 +3384,7 @@ export default function Dashboard({ mode = 'armazem' }) {
           </div>
         ) : (
           <div className="space-y-5">
-            {mode === 'armazem' && (
+            {mode === 'armazem' && subAba === 'tempos' && (
               <>
                 <GraficoMetrica
                   title={`TMV ${lbl} — Saída Revenda → Saída Portaria`}
@@ -3377,13 +3410,21 @@ export default function Dashboard({ mode = 'armazem' }) {
                   color="#EF4444"
                   filtros={descFiltros}
                 />
+              </>
+            )}
+            {mode === 'armazem' && subAba === 'chegadas' && (
+              <>
                 <GraficoHistograma data={dadosHistograma} filtros={descFiltros} />
                 <GraficoViagemVsBlitz data={dadosViagemVsBlitz} filtros={descFiltros} />
               </>
             )}
-            {mode === 'puxada' && (
+            {mode === 'puxada' && subAba === 'estoque' && (
               <>
                 <GraficosAgenteMarcacao />
+              </>
+            )}
+            {mode === 'puxada' && subAba === 'furo' && (
+              <>
                 <GraficoFuroPct data={dadosFuroPct} filtros={descFiltrosFuro} lbl={lbl} />
                 <GraficoFuroMotivosResp
                   motivos={dadosFuroDetalhe.motivos}
@@ -3400,7 +3441,10 @@ export default function Dashboard({ mode = 'armazem' }) {
                   onMotivoChange={setFuroMotivoSel}
                   filtros={descFiltrosFuro}
                 />
-                <GraficoOciosidade data={dadosOciosidade} filtros={descFiltros} />
+              </>
+            )}
+            {mode === 'puxada' && subAba === 'planejamento' && (
+              <>
                 <GraficoPlanejaVsReal
                   rows={rowsPVR}
                   agrupamento={filtroAgrupamento}
@@ -3423,6 +3467,11 @@ export default function Dashboard({ mode = 'armazem' }) {
                   precosMap={precosMap}
                   optUnidades={optUnidades}
                 />
+              </>
+            )}
+            {mode === 'puxada' && subAba === 'frota' && (
+              <>
+                <GraficoOciosidade data={dadosOciosidade} filtros={descFiltros} />
                 <GraficoStatusFrota
                   todoCavalos={todoCavalos}
                   todaCarretas={todaCarretas}
