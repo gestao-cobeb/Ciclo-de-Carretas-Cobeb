@@ -12,7 +12,7 @@ import GraficosAgenteMarcacao from '../components/GraficosAgenteMarcacao'
 import { supabase } from '../lib/supabase'
 import { fetchInChunks } from '../lib/dbChunk'
 import { SUBABAS } from '../lib/dashboardSubtabs'
-import { useKpiTabs, KPI_TAB_PREFIX } from '../lib/useKpiSubtabs'
+import { useKpiTabs, KPI_TAB_PREFIX, ehCancelamento } from '../lib/useKpiSubtabs'
 import PaginaKpi from '../components/PaginaKpi'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -3566,6 +3566,8 @@ export default function Dashboard({ mode = 'armazem' }) {
   const kpiTabs  = useKpiTabs()
   const isKpiTab = mode === 'puxada' && !!subAba?.startsWith(KPI_TAB_PREFIX)
   const kpiAtual = isKpiTab ? kpiTabs.find(t => t.id === subAba) : null
+  // KPI "Cancelamento": não é guia própria — o gráfico entra no fim da aba Furo.
+  const kpiCancel = kpiTabs.find(t => ehCancelamento(t.label))
 
   function resetFiltros() {
     setFiltroUnidade(''); setFiltroFrota(''); setFiltroFabrica(''); setFiltroCavalo(''); setFiltroTurno('')
@@ -3782,6 +3784,9 @@ export default function Dashboard({ mode = 'armazem' }) {
                   onMotivoChange={setFuroMotivoSel}
                   filtros={descFiltrosFuro}
                 />
+                {kpiCancel && (
+                  <PaginaKpi kpiId={kpiCancel.id.slice(KPI_TAB_PREFIX.length)} nome={kpiCancel.label} />
+                )}
               </>
             )}
             {mode === 'puxada' && subAba === 'planejamento' && (

@@ -7,7 +7,7 @@ import {
 } from 'lucide-react'
 import { useAuth } from '../contexts/AuthContext'
 import { SUBABAS } from '../lib/dashboardSubtabs'
-import { useKpiTabs } from '../lib/useKpiSubtabs'
+import { useKpiTabs, ehCancelamento } from '../lib/useKpiSubtabs'
 
 export default function DashboardLayout({ children }) {
   const { profile, signOut, setModoVisao } = useAuth()
@@ -18,8 +18,11 @@ export default function DashboardLayout({ children }) {
   const [hidden,    setHidden]    = useState(false)
   const kpiTabs = useKpiTabs()
 
-  // Puxada ganha uma sub-guia por KPI cadastrado, depois das fixas.
-  const subsFor = mode => (mode === 'puxada' ? [...(SUBABAS.puxada ?? []), ...kpiTabs] : (SUBABAS[mode] ?? []))
+  // Puxada ganha uma sub-guia por KPI cadastrado, depois das fixas. O KPI
+  // "Cancelamento" é exceção: aparece dentro da aba Furo, não como guia própria.
+  const subsFor = mode => (mode === 'puxada'
+    ? [...(SUBABAS.puxada ?? []), ...kpiTabs.filter(t => !ehCancelamento(t.label))]
+    : (SUBABAS[mode] ?? []))
 
   const dashboardItems = [
     { path: '/dashboard',            mode: 'armazem',   icon: Warehouse,  label: 'Armazém'   },

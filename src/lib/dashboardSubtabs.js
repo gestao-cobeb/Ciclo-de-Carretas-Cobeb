@@ -9,7 +9,7 @@ export const SUBABAS = {
   ],
   puxada: [
     { id: 'estoque',      label: 'Estoque' },
-    { id: 'furo',         label: 'Furo' },
+    { id: 'furo',         label: 'Furo e Cancelamento' },
     { id: 'planejamento', label: 'Planejamento' },
     { id: 'frota',        label: 'Frota' },
   ],
