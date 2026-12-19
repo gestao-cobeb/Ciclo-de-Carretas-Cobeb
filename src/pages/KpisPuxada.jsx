@@ -257,6 +257,7 @@ export default function KpisPuxada() {
               <tr className="bg-cobeb-sky/60 text-cobeb-navy">
                 <th className="text-left font-semibold px-2 py-2 sticky left-0 bg-cobeb-sky/60 min-w-[160px]">Nome do KPI</th>
                 <th className="font-semibold px-2 py-2">Tipo</th>
+                <th className="font-semibold px-2 py-2" title="Quando a meta é atingida: resultado maior OU menor que a meta">Meta OK</th>
                 <th className="font-semibold px-2 py-2">Un</th>
                 <th className="font-semibold px-2 py-2">Meta</th>
                 {MESES.map(m => <th key={m} className="font-semibold px-1 py-2">{m}</th>)}
@@ -300,6 +301,16 @@ export default function KpisPuxada() {
                     </td>
                     <td className="px-1 py-1 text-center">
                       {amplo ? (
+                        <select defaultValue={k.sentido}
+                          onChange={e => salvarDef(k.id, { sentido: e.target.value })}
+                          className="bg-transparent text-[11px] text-slate-600 focus:outline-none">
+                          <option value="maior">≥ meta</option>
+                          <option value="menor">≤ meta</option>
+                        </select>
+                      ) : <span className="text-slate-500">{k.sentido === 'menor' ? '≤ meta' : '≥ meta'}</span>}
+                    </td>
+                    <td className="px-1 py-1 text-center">
+                      {amplo ? (
                         <input defaultValue={k.unidade_medida ?? ''}
                           onBlur={e => { const v = e.target.value.trim(); if (v !== (k.unidade_medida ?? '')) salvarDef(k.id, { unidade_medida: v || null }) }}
                           className="w-10 text-center bg-transparent px-1 py-1 rounded focus:outline-none focus:bg-cobeb-sky/60 text-slate-600" />
@@ -333,10 +344,10 @@ export default function KpisPuxada() {
                 )
               })}
               {!kpis.length && !loading && (
-                <tr><td colSpan={amplo ? 20 : 19} className="text-center text-slate-400 py-8 text-sm">Nenhum KPI cadastrado ainda.</td></tr>
+                <tr><td colSpan={amplo ? 21 : 20} className="text-center text-slate-400 py-8 text-sm">Nenhum KPI cadastrado ainda.</td></tr>
               )}
               {loading && (
-                <tr><td colSpan={amplo ? 20 : 19} className="text-center text-slate-400 py-8 text-sm">Carregando…</td></tr>
+                <tr><td colSpan={amplo ? 21 : 20} className="text-center text-slate-400 py-8 text-sm">Carregando…</td></tr>
               )}
             </tbody>
           </table>
