@@ -23,7 +23,6 @@ import AdminLayout from './components/AdminLayout'
 import Dados from './pages/Dados'
 import OperadoresPage from './pages/OperadoresPage'
 import Retrabalho from './pages/Retrabalho'
-import Monitoramento from './pages/Monitoramento'
 import DemandaChopp from './pages/DemandaChopp'
 import JustificativaFuro from './pages/JustificativaFuro'
 import AgenteMarcacao from './pages/AgenteMarcacao'
@@ -54,7 +53,6 @@ const MODO_ROTA = {
   importacao:  '/importacao',
   operadores:  '/operadores',
   retrabalho:    '/retrabalho',
-  monitoramento: '/monitoramento',
   demanda_chopp: '/demanda-chopp',
   justificativa_furo: '/justificativa-furo',
   agente_marcacao: '/agente-marcacao',
@@ -155,9 +153,6 @@ function AppRoutes() {
       />
       <Route path="/retrabalho"
         element={<ProtectedRoute allowedRoles={['admin', 'empilheira', 'ajudante']}><Retrabalho /></ProtectedRoute>}
-      />
-      <Route path="/monitoramento"
-        element={<ProtectedRoute allowedRoles={['admin']} requireAdminTotal><Monitoramento /></ProtectedRoute>}
       />
       <Route path="/demanda-chopp"
         element={<ProtectedRoute allowedRoles={['admin']}><DemandaChopp /></ProtectedRoute>}
