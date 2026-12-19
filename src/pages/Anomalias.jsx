@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react'
-import { AlertTriangle, RefreshCw, MapPin, X, Trash2, Factory, CheckCircle2, Clock } from 'lucide-react'
+import { AlertTriangle, RefreshCw, MapPin, X, Trash2, Factory, CheckCircle2, Clock, RotateCcw } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { assinarFotos, caminhoDaFoto } from '../lib/fotos'
 import { useAuth } from '../contexts/AuthContext'
@@ -298,11 +298,16 @@ export default function Anomalias() {
                           <span className="text-slate-500 text-[10px] font-mono">{ano.placa_cavalo}</span>
                         )}
                       </div>
-                      <div className="mb-1.5">
+                      <div className="mb-1.5 flex items-center gap-1.5 flex-wrap">
                         {ano.tipo === 'inversao'
                           ? <span className="text-[10px] font-semibold bg-orange-500/10 text-orange-400 border border-orange-500/20 px-2 py-0.5 rounded-full">Inversão de Produto</span>
                           : <span className="text-[10px] font-semibold bg-red-500/10 text-red-400 border border-red-500/20 px-2 py-0.5 rounded-full">Problema de Qualidade</span>
                         }
+                        {ano.origem === 'retrabalho' && (
+                          <span className="text-[10px] font-semibold bg-purple-500/10 text-purple-600 border border-purple-500/20 px-2 py-0.5 rounded-full inline-flex items-center gap-1">
+                            <RotateCcw size={9} /> Veio do Retrabalho
+                          </span>
+                        )}
                       </div>
                       {ano.pedido && (
                         <p className="text-slate-500 text-[10px] font-mono mb-1.5">
