@@ -42,6 +42,13 @@ function consolidar(mesMap, agregacao, ateMes) {
   return agregacao === 'soma' ? soma : soma / vals.length
 }
 
+// Consolida uma lista de valores de unidades diferentes (mesmo mês): soma ou média.
+function aggList(vals, agregacao) {
+  if (!vals.length) return null
+  const soma = vals.reduce((s, n) => s + n, 0)
+  return agregacao === 'soma' ? soma : soma / vals.length
+}
+
 // Tendência de fechamento: soma -> anualiza (YTD/mesRef*12); média -> a própria média YTD.
 function tendencia(mesMap, agregacao, mesRef) {
   if (agregacao === 'soma') {
@@ -88,39 +95,69 @@ export default function KpisPuxada() {
   const carregar = useCallback(async () => {
     setLoading(true); setErro(null)
     try {
-      const uDb = unidade === TOTAL ? null : unidade
-      const filtroUnidade = q => (uDb === null ? q.is('unidade_id', null) : q.eq('unidade_id', uDb))
+      const isTot = unidade === TOTAL
+      // Total: puxa TODAS as unidades (exclui as linhas NULL antigas) e consolida.
+      // Unidade específica: só as linhas daquele CD.
+      const filtro = q => (isTot ? q.not('unidade_id', 'is', null) : q.eq('unidade_id', unidade))
 
       const [kpiRes, metaRes, curRes, lyRes] = await Promise.all([
         supabase.from('kpis_puxada')
           .select('id, nome, unidade_medida, agregacao, sentido, casas_decimais, ordem, ativo')
           .eq('ativo', true).order('ordem').order('nome'),
-        filtroUnidade(supabase.from('kpis_puxada_metas').select('kpi_id, meta').eq('ano', ano)),
-        filtroUnidade(supabase.from('kpis_puxada_valores').select('kpi_id, mes, resultado').eq('ano', ano)),
-        filtroUnidade(supabase.from('kpis_puxada_valores').select('kpi_id, mes, resultado').eq('ano', ano - 1)),
+        filtro(supabase.from('kpis_puxada_metas').select('kpi_id, meta').eq('ano', ano)),
+        filtro(supabase.from('kpis_puxada_valores').select('kpi_id, mes, resultado').eq('ano', ano)),
+        filtro(supabase.from('kpis_puxada_valores').select('kpi_id, mes, resultado').eq('ano', ano - 1)),
       ])
 
       if (kpiRes.error) throw kpiRes.error
-      setKpis(kpiRes.data ?? [])
+      const defs = kpiRes.data ?? []
+      setKpis(defs)
+      const aggOf = Object.fromEntries(defs.map(k => [k.id, k.agregacao]))
 
-      const mMap = {}
-      ;(metaRes.data ?? []).forEach(r => { mMap[r.kpi_id] = r.meta == null ? '' : String(r.meta) })
-      setMetas(mMap)
+      if (isTot) {
+        // Consolida por KPI (meta) e por KPI×mês (resultado), somando ou tirando
+        // média entre as unidades conforme o tipo do KPI.
+        const metaAcc = {}
+        ;(metaRes.data ?? []).forEach(r => { if (r.meta != null) (metaAcc[r.kpi_id] ??= []).push(Number(r.meta)) })
+        const mMap = {}
+        for (const [kid, arr] of Object.entries(metaAcc)) { const v = aggList(arr, aggOf[kid]); if (v != null) mMap[kid] = String(v) }
+        setMetas(mMap)
 
-      const cMap = {}
-      ;(curRes.data ?? []).forEach(r => {
-        if (!cMap[r.kpi_id]) cMap[r.kpi_id] = {}
-        cMap[r.kpi_id][r.mes] = r.resultado == null ? '' : String(r.resultado)
-      })
-      setResCur(cMap)
+        const consolidaMes = rows => {
+          const acc = {} // kpi -> mes -> [vals]
+          ;(rows ?? []).forEach(r => { if (r.resultado != null) ((acc[r.kpi_id] ??= {})[r.mes] ??= []).push(Number(r.resultado)) })
+          const out = {}
+          for (const [kid, byMes] of Object.entries(acc)) {
+            out[kid] = {}
+            for (const [mes, vals] of Object.entries(byMes)) { const v = aggList(vals, aggOf[kid]); if (v != null) out[kid][mes] = v }
+          }
+          return out
+        }
+        const cNums = consolidaMes(curRes.data)
+        const cMap = {}
+        for (const [kid, byMes] of Object.entries(cNums)) { cMap[kid] = {}; for (const [mes, v] of Object.entries(byMes)) cMap[kid][mes] = String(v) }
+        setResCur(cMap)
+        setValLy(consolidaMes(lyRes.data))
+      } else {
+        const mMap = {}
+        ;(metaRes.data ?? []).forEach(r => { mMap[r.kpi_id] = r.meta == null ? '' : String(r.meta) })
+        setMetas(mMap)
 
-      const lMap = {}
-      ;(lyRes.data ?? []).forEach(r => {
-        if (r.resultado == null) return
-        if (!lMap[r.kpi_id]) lMap[r.kpi_id] = {}
-        lMap[r.kpi_id][r.mes] = Number(r.resultado)
-      })
-      setValLy(lMap)
+        const cMap = {}
+        ;(curRes.data ?? []).forEach(r => {
+          if (!cMap[r.kpi_id]) cMap[r.kpi_id] = {}
+          cMap[r.kpi_id][r.mes] = r.resultado == null ? '' : String(r.resultado)
+        })
+        setResCur(cMap)
+
+        const lMap = {}
+        ;(lyRes.data ?? []).forEach(r => {
+          if (r.resultado == null) return
+          if (!lMap[r.kpi_id]) lMap[r.kpi_id] = {}
+          lMap[r.kpi_id][r.mes] = Number(r.resultado)
+        })
+        setValLy(lMap)
+      }
     } catch (e) {
       setErro(e.message || 'Erro ao carregar.')
     } finally {
@@ -153,6 +190,8 @@ export default function KpisPuxada() {
     const { error } = await supabase.from('kpis_puxada').update(patch).eq('id', kpiId)
     if (error) { setErro(error.message); return false }
     setKpis(p => p.map(k => (k.id === kpiId ? { ...k, ...patch } : k)))
+    // Mudar o Tipo (soma/média) muda a consolidação do Total — recarrega.
+    if ('agregacao' in patch && unidade === TOTAL) carregar()
     return true
   }
 
@@ -196,6 +235,7 @@ export default function KpisPuxada() {
   }, [])
 
   const inputCls = 'w-16 text-right bg-transparent px-1 py-1 rounded focus:outline-none focus:bg-cobeb-sky/60 text-cobeb-text'
+  const isTotal = unidade === TOTAL
 
   return (
     <div className="min-h-screen bg-[#EBF5FF]">
@@ -244,7 +284,9 @@ export default function KpisPuxada() {
             </select>
           </label>
           <p className="text-[11px] text-slate-400 ml-auto self-end max-w-xs leading-snug">
-            YTD e LY acumulam até o mês de referência. LY = mesmo período do ano anterior ({ano - 1}).
+            {isTotal
+              ? 'Total = consolidado das unidades (soma ou média conforme o Tipo); somente leitura.'
+              : `YTD e LY acumulam até o mês de referência. LY = mesmo período do ano anterior (${ano - 1}).`}
           </p>
         </div>
 
@@ -324,17 +366,25 @@ export default function KpisPuxada() {
                       ) : <span className="text-slate-500">{suf || '—'}</span>}
                     </td>
                     <td className="px-1 py-1">
-                      <input value={metas[k.id] ?? ''}
-                        onChange={e => setMetaLocal(k.id, e.target.value)}
-                        onBlur={e => salvarMeta(k.id, e.target.value)}
-                        className={`${inputCls} font-medium`} inputMode="decimal" />
+                      {isTotal ? (
+                        <div className="w-16 text-right px-1 py-1 font-medium text-cobeb-text">{fmt(meta, casas, suf)}</div>
+                      ) : (
+                        <input value={metas[k.id] ?? ''}
+                          onChange={e => setMetaLocal(k.id, e.target.value)}
+                          onBlur={e => salvarMeta(k.id, e.target.value)}
+                          className={`${inputCls} font-medium`} inputMode="decimal" />
+                      )}
                     </td>
                     {Array.from({ length: 12 }, (_, i) => i + 1).map(mes => (
                       <td key={mes} className={`px-0.5 py-1 ${mes > mesRef ? 'bg-slate-50/60' : ''}`}>
-                        <input value={resCur[k.id]?.[mes] ?? ''}
-                          onChange={e => setResLocal(k.id, mes, e.target.value)}
-                          onBlur={e => salvarResultado(k.id, mes, e.target.value)}
-                          className={inputCls} inputMode="decimal" />
+                        {isTotal ? (
+                          <div className="w-16 text-right px-1 py-1 text-cobeb-text">{fmt(curNums[k.id]?.[mes] ?? null, casas, suf)}</div>
+                        ) : (
+                          <input value={resCur[k.id]?.[mes] ?? ''}
+                            onChange={e => setResLocal(k.id, mes, e.target.value)}
+                            onBlur={e => salvarResultado(k.id, mes, e.target.value)}
+                            className={inputCls} inputMode="decimal" />
+                        )}
                       </td>
                     ))}
                     <td className={`px-2 py-1 text-right bg-cyan-50/60 ${ytdCls}`}>{fmt(ytd, casas, suf)}</td>

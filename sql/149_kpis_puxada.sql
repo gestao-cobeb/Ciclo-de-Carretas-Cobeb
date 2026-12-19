@@ -15,9 +15,10 @@
 --   kpis_puxada_metas   — Meta anual por (KPI, unidade, ano).
 --   kpis_puxada_valores — Resultado mensal por (KPI, unidade, ano, mês).
 --
---   unidade_id = NULL  ->  linha do "Total" (consolidado de todas as bases).
---   Como % não se soma, o Total é DIGITADO (não é soma automática): é só
---   mais uma "unidade" na planilha, editável por quem vê tudo.
+--   O "Total" (consolidado de todas as bases) é CALCULADO na tela a partir do
+--   que cada unidade lançou: KPI de 'soma' soma as unidades, KPI de 'media'
+--   tira a média — mês a mês. Não é digitado e não é gravado (a coluna
+--   unidade_id NULL existe mas não é usada pelo fluxo atual).
 --
 -- ⚠ Usa UNIQUE NULLS NOT DISTINCT (Postgres 15+, caso do Supabase) para que
 --   as linhas de Total (unidade_id NULL) também sejam únicas e o upsert do
