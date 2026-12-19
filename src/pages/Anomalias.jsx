@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo } from 'react'
-import { AlertTriangle, RefreshCw, MapPin, X, Trash2, Factory } from 'lucide-react'
+import { AlertTriangle, RefreshCw, MapPin, X, Trash2, Factory, CheckCircle2, Clock } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { assinarFotos, caminhoDaFoto } from '../lib/fotos'
+import { useAuth } from '../contexts/AuthContext'
 import AdminLayout from '../components/AdminLayout'
 
 function formatTs(iso) {
@@ -14,9 +15,12 @@ const selCls  = 'bg-white border border-cobeb-border rounded-xl px-3 py-2 text-c
 const dateCls = 'flex-1 bg-white border border-cobeb-border rounded-xl px-3 py-1.5 text-cobeb-text text-xs focus:outline-none focus:border-cobeb-blue transition-colors [color-scheme:light]'
 
 export default function Anomalias() {
+  const { profile } = useAuth()
+  const podeExcluir = !!profile?.acesso_total   // apagar de vez: só admin total
   const [anomalias,     setAnomalias]     = useState([])
   const [unidades,      setUnidades]      = useState([])
   const [todasPlacas,   setTodasPlacas]   = useState([])
+  const [abaStatus,     setAbaStatus]     = useState('pendente') // 'pendente' | 'concluido'
   const [filtroUnidade, setFiltroUnidade] = useState('')
   const [filtroPlaca,   setFiltroPlaca]   = useState('')
   const [filtroDataDe,  setFiltroDataDe]  = useState('')
@@ -24,6 +28,10 @@ export default function Anomalias() {
   const [loading,       setLoading]       = useState(true)
   const [fotoAmpliada,  setFotoAmpliada]  = useState(null)
   const [modalExcluir,  setModalExcluir]  = useState(null) // anomalia object
+  const [modalAtender,  setModalAtender]  = useState(null) // anomalia object
+  const [motivo,        setMotivo]        = useState('')
+  const [atendendo,     setAtendendo]     = useState(false)
+  const [erroAcao,      setErroAcao]      = useState(null)
   /**
    * `valor guardado -> URL assinada`.
    *
@@ -51,7 +59,8 @@ export default function Anomalias() {
           *,
           tarefa:tarefas(numero_nf, viagem_id),
           pedido:pedidos(descricao, cod_produto, fabrica),
-          conferente:profiles(nome),
+          conferente:profiles!conferente_id(nome),
+          atendido:profiles!atendido_por(nome),
           unidade:unidades(id, nome, cidade)
         `)
         .order('created_at', { ascending: false }),
@@ -86,8 +95,12 @@ export default function Anomalias() {
     if (!silent) setLoading(false)
   }
 
+  // status indefinido (dados antigos antes do script 147) conta como pendente
+  const ehConcluido = a => a.status === 'concluido'
+
   const anomaliasFiltradas = useMemo(() => {
     return anomalias.filter(a => {
+      if (ehConcluido(a) !== (abaStatus === 'concluido')) return false
       if (filtroUnidade && a.unidade_id !== filtroUnidade) return false
       if (filtroPlaca   && a.placa_cavalo !== filtroPlaca) return false
       const ref = (a.created_at ?? '').slice(0, 10)
@@ -95,12 +108,16 @@ export default function Anomalias() {
       if (filtroDataAte && ref > filtroDataAte) return false
       return true
     })
-  }, [anomalias, filtroUnidade, filtroPlaca, filtroDataDe, filtroDataAte])
+  }, [anomalias, abaStatus, filtroUnidade, filtroPlaca, filtroDataDe, filtroDataAte])
+
+  const totalPendentes  = useMemo(() => anomalias.filter(a => !ehConcluido(a)).length, [anomalias])
+  const totalConcluidas = useMemo(() => anomalias.filter(a =>  ehConcluido(a)).length, [anomalias])
 
   async function confirmarExclusao() {
     const ano = modalExcluir
     setModalExcluir(null)
     setExcluindo(true)
+    setErroAcao(null)
 
     // Remove fotos do storage
     const paths = (ano.fotos ?? []).map(caminhoDaFoto).filter(Boolean)
@@ -108,13 +125,54 @@ export default function Anomalias() {
       await supabase.storage.from('anomalias-fotos').remove(paths)
     }
 
-    // Remove registro da tabela
-    const { error } = await supabase.from('anomalias').delete().eq('id', ano.id)
-    if (!error) {
+    // Remove registro — .select() devolve as linhas apagadas. No Supabase um
+    // DELETE barrado por RLS NÃO retorna erro: devolve 0 linhas. Por isso
+    // conferimos o que voltou em vez de confiar só no !error (lição do CLAUDE.md:
+    // nesta tela, falha silenciosa vira "não aconteceu nada").
+    const { data, error } = await supabase
+      .from('anomalias').delete().eq('id', ano.id).select('id')
+
+    if (error) {
+      setErroAcao(`Não foi possível excluir: ${error.message}`)
+    } else if (!data?.length) {
+      setErroAcao('Não foi possível excluir: você não tem permissão (apenas admin total apaga de vez).')
+    } else {
       setAnomalias(prev => prev.filter(a => a.id !== ano.id))
     }
 
     setExcluindo(false)
+  }
+
+  async function confirmarAtendimento() {
+    const ano = modalAtender
+    const txt = motivo.trim()
+    if (!txt) { setErroAcao('Descreva o que foi feito para resolver.'); return }
+    setAtendendo(true)
+    setErroAcao(null)
+
+    const { data, error } = await supabase
+      .from('anomalias')
+      .update({
+        status: 'concluido',
+        motivo_atendimento: txt,
+        atendido_por: profile?.id ?? null,
+        atendido_em: new Date().toISOString(),
+      })
+      .eq('id', ano.id)
+      .select('id, status, motivo_atendimento, atendido_em, atendido:profiles!atendido_por(nome)')
+
+    if (error) {
+      setErroAcao(`Não foi possível concluir: ${error.message}`)
+    } else if (!data?.length) {
+      setErroAcao('Não foi possível concluir: sem permissão para alterar esta anomalia.')
+    } else {
+      const upd = data[0]
+      setAnomalias(prev => prev.map(a => a.id === ano.id ? { ...a, ...upd } : a))
+      setModalAtender(null)
+      setMotivo('')
+    }
+
+    setAtendendo(false)
   }
 
   const temFiltroAtivo = filtroUnidade || filtroPlaca || filtroDataDe || filtroDataAte
@@ -128,6 +186,23 @@ export default function Anomalias() {
 
   const filtrosJSX = (
     <div className="max-w-2xl mx-auto px-4 pt-3 pb-3 space-y-2 border-b border-cobeb-border/40">
+      {/* Abas por status */}
+      <div className="flex gap-1.5">
+        {[
+          { id: 'pendente',  label: 'Pendentes',  icon: Clock,        n: totalPendentes  },
+          { id: 'concluido', label: 'Concluídas', icon: CheckCircle2, n: totalConcluidas },
+        ].map(({ id, label, icon: Icon, n }) => (
+          <button key={id} onClick={() => setAbaStatus(id)}
+            className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-xl text-xs font-semibold border transition-colors ${
+              abaStatus === id
+                ? 'bg-cobeb-navy text-white border-cobeb-navy'
+                : 'bg-white text-slate-500 border-cobeb-border hover:border-cobeb-blue/40'
+            }`}>
+            <Icon size={13} /> {label}
+            <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full ${abaStatus === id ? 'bg-white/20' : 'bg-cobeb-sky text-cobeb-navy'}`}>{n}</span>
+          </button>
+        ))}
+      </div>
       <div className="flex items-center justify-between">
         <p className="text-slate-500 text-xs">{anomaliasFiltradas.length} anomalia(s)</p>
         <div className="flex items-center gap-2">
@@ -171,6 +246,17 @@ export default function Anomalias() {
     <AdminLayout title="Anomalias" subheader={filtrosJSX}>
       <div className="max-w-2xl mx-auto px-4 pt-4 pb-8 space-y-4">
 
+        {/* Erro de ação (exclusão falhou sem modal aberto) */}
+        {erroAcao && !modalAtender && !modalExcluir && (
+          <div className="bg-red-50 border border-red-200 rounded-2xl px-4 py-3 flex items-start gap-2">
+            <AlertTriangle size={15} className="text-red-500 shrink-0 mt-0.5" />
+            <p className="text-red-600 text-xs font-medium flex-1">{erroAcao}</p>
+            <button onClick={() => setErroAcao(null)} className="text-red-400 hover:text-red-600 shrink-0">
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
         {/* List */}
         {loading ? (
           <div className="flex justify-center py-16">
@@ -182,9 +268,13 @@ export default function Anomalias() {
               <AlertTriangle size={22} className="text-cobeb-border" />
             </div>
             <p className="text-slate-500 text-sm font-medium">
-              {temFiltroAtivo ? 'Nenhuma anomalia encontrada com esses filtros' : 'Nenhuma anomalia registrada'}
+              {temFiltroAtivo
+                ? 'Nenhuma anomalia encontrada com esses filtros'
+                : abaStatus === 'concluido'
+                  ? 'Nenhuma anomalia concluída ainda'
+                  : 'Nenhuma anomalia pendente'}
             </p>
-            {!temFiltroAtivo && (
+            {!temFiltroAtivo && abaStatus === 'pendente' && (
               <p className="text-cobeb-border text-xs mt-1">As anomalias aparecem durante a conferência de chegada</p>
             )}
           </div>
@@ -253,12 +343,14 @@ export default function Anomalias() {
                     </div>
                     <div className="flex flex-col items-end gap-2 shrink-0">
                       <span className="text-slate-500 text-[10px] whitespace-nowrap">{formatTs(ano.created_at)}</span>
-                      <button
-                        onClick={() => setModalExcluir(ano)}
-                        disabled={excluindo}
-                        className="text-slate-500 hover:text-red-400 transition-colors disabled:opacity-40">
-                        <Trash2 size={14} />
-                      </button>
+                      {podeExcluir && (
+                        <button
+                          onClick={() => { setModalExcluir(ano); setErroAcao(null) }}
+                          disabled={excluindo}
+                          className="text-slate-500 hover:text-red-400 transition-colors disabled:opacity-40">
+                          <Trash2 size={14} />
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -299,11 +391,80 @@ export default function Anomalias() {
                     })}
                   </div>
                 )}
+
+                {/* Rodapé: concluir (pendente) ou histórico da resolução (concluída) */}
+                {ehConcluido(ano) ? (
+                  <div className="px-4 py-3 bg-emerald-50 border-t border-emerald-100">
+                    <p className="text-[10px] font-semibold text-emerald-700 uppercase tracking-widest mb-1 flex items-center gap-1">
+                      <CheckCircle2 size={11} /> Atendida — o que foi feito
+                    </p>
+                    <p className="text-cobeb-text text-xs leading-relaxed whitespace-pre-wrap">{ano.motivo_atendimento || '—'}</p>
+                    <p className="text-slate-500 text-[10px] mt-1.5">
+                      {ano.atendido?.nome ? `Por ${ano.atendido.nome}` : ''}
+                      {ano.atendido_em ? `${ano.atendido?.nome ? ' · ' : ''}${formatTs(ano.atendido_em)}` : ''}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="px-4 py-3 border-t border-cobeb-border/50">
+                    <button
+                      onClick={() => { setModalAtender(ano); setMotivo(''); setErroAcao(null) }}
+                      className="w-full flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2.5 rounded-xl text-xs transition-colors">
+                      <CheckCircle2 size={14} /> Marcar como atendido
+                    </button>
+                  </div>
+                )}
               </div>
             ))}
           </div>
         )}
       </div>
+
+      {/* Modal: marcar como atendido */}
+      {modalAtender && (
+        <div className="fixed inset-0 bg-black/70 z-50 flex items-end">
+          <div className="w-full max-w-lg mx-auto bg-white rounded-t-3xl p-6 space-y-5">
+            <div className="w-10 h-1 bg-[#1E3A5F] rounded-full mx-auto" />
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-500/20 flex items-center justify-center shrink-0">
+                <CheckCircle2 size={20} className="text-emerald-600" />
+              </div>
+              <div>
+                <p className="text-cobeb-text font-semibold text-base">Marcar como atendido</p>
+                <p className="text-slate-500 text-sm mt-1">
+                  Descreva o que foi feito para resolver. Fica no histórico em Concluídas.
+                </p>
+              </div>
+            </div>
+            <textarea
+              value={motivo}
+              onChange={e => setMotivo(e.target.value)}
+              rows={4}
+              autoFocus
+              placeholder="O que foi feito para resolver o problema…"
+              className="w-full bg-white border border-cobeb-border rounded-2xl px-3 py-2.5 text-cobeb-text text-sm focus:outline-none focus:border-cobeb-blue resize-none"
+            />
+            {erroAcao && (
+              <p className="text-red-500 text-xs font-medium flex items-center gap-1">
+                <AlertTriangle size={13} className="shrink-0" /> {erroAcao}
+              </p>
+            )}
+            <div className="flex gap-3">
+              <button
+                onClick={() => { setModalAtender(null); setMotivo(''); setErroAcao(null) }}
+                disabled={atendendo}
+                className="flex-1 bg-[#EBF5FF] border border-cobeb-border text-slate-400 font-semibold py-4 rounded-2xl text-sm disabled:opacity-50">
+                Cancelar
+              </button>
+              <button
+                onClick={confirmarAtendimento}
+                disabled={atendendo || !motivo.trim()}
+                className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-4 rounded-2xl text-sm transition-colors disabled:opacity-50">
+                {atendendo ? 'Salvando…' : 'Concluir'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Modal: confirmar exclusão */}
       {modalExcluir && (
