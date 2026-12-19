@@ -70,6 +70,7 @@ export default function GraficosAgenteMarcacao() {
   const [curva, setCurva] = useState('')
   const [emb, setEmb] = useState('')
   const [foco, setFoco] = useState('tudo')      // 'tudo' | 'out' | 'over'
+  const [busca, setBusca] = useState('')        // busca aproximada por descrição/sku
   const [sugestoes, setSugestoes] = useState(_cacheSug ?? [])
   const [loading, setLoading] = useState(!_cacheSug)
   const [erro, setErro] = useState(null)
@@ -101,9 +102,12 @@ export default function GraficosAgenteMarcacao() {
   const curvas = useMemo(() => [...new Set(sugestoes.map((s) => s.curva).filter((c) => c && c !== '?'))].sort(), [sugestoes])
   const embalagens = useMemo(() => [...new Set(sugestoes.map((s) => s.embalagem).filter(Boolean))].sort(), [sugestoes])
 
-  const filtradas = useMemo(() => sugestoes.filter((s) =>
-    (!cd || s.unidade_id === cd) && (!curva || s.curva === curva) && (!emb || s.embalagem === emb)),
-    [sugestoes, cd, curva, emb])
+  const filtradas = useMemo(() => {
+    const q = busca.trim().toLowerCase()   // busca aproximada: "corona" casa todo corona
+    return sugestoes.filter((s) =>
+      (!cd || s.unidade_id === cd) && (!curva || s.curva === curva) && (!emb || s.embalagem === emb) &&
+      (!q || `${s.descricao ?? ''} ${s.sku ?? ''}`.toLowerCase().includes(q)))
+  }, [sugestoes, cd, curva, emb, busca])
 
   // Consolida por SKU (soma os CDs quando o filtro é "Todos"), evitando duplicar item.
   const dispersao = useMemo(() => {
@@ -159,6 +163,15 @@ export default function GraficosAgenteMarcacao() {
           <option value="out">Out (abaixo do objetivo)</option>
           <option value="over">Over (acima do máximo)</option>
         </select>
+        <div className="relative flex-1 min-w-[150px] max-w-[240px]">
+          <input value={busca} onChange={(e) => setBusca(e.target.value)}
+            placeholder="Buscar produto (ex.: corona)"
+            className="w-full border border-cobeb-border rounded-lg pl-2 pr-6 py-1 text-xs" />
+          {busca && (
+            <button onClick={() => setBusca('')} title="Limpar"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-red-500 font-bold leading-none">×</button>
+          )}
+        </div>
         <button onClick={() => carregar()} disabled={loading}
           className="flex items-center gap-1.5 bg-cobeb-navy text-white rounded-lg px-2.5 py-1 text-xs font-semibold hover:bg-cobeb-navy/90 disabled:opacity-50 ml-auto">
           <RefreshCw size={13} className={loading ? 'animate-spin' : ''} /> Atualizar
