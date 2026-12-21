@@ -17,6 +17,19 @@ const COR_META    = '#FFB81C' // linha de meta — amarelo
 const COR_ATUAL   = '#0070C0' // linha ano atual — azul
 const COR_LY      = '#C00000' // linha ano anterior — vermelho
 
+// Rótulo das colunas: verde quando o resultado bate a meta (conforme o sentido
+// do KPI), vermelho quando não bate. Neutro (navy) quando não há com o que
+// comparar — e também na coluna "YTD Meta", que mantém o formato atual.
+const COR_ROTULO  = '#1E3A6E' // rótulo neutro / padrão
+const COR_OK      = '#15803D' // rótulo bom — verde
+const COR_RUIM    = '#B91C1C' // rótulo ruim — vermelho
+
+function corRotulo(d, sentido) {
+  if (!d || d.isMetaBar || d.bar == null || d.metaRef == null) return COR_ROTULO
+  const ok = sentido === 'menor' ? d.bar <= d.metaRef : d.bar >= d.metaRef
+  return ok ? COR_OK : COR_RUIM
+}
+
 function aggList(vals, agg) {
   if (!vals.length) return null
   const soma = vals.reduce((s, n) => s + n, 0)
@@ -47,6 +60,17 @@ function KpiTooltip({ active, payload, label, casas, suf }) {
         </p>
       ))}
     </div>
+  )
+}
+
+// Rótulo de valor da coluna, pintado por corRotulo (verde/vermelho/navy).
+function RotuloBarra({ x, y, width, value, index, data, sentido, casas, suf }) {
+  if (value == null) return null
+  return (
+    <text x={x + width / 2} y={y - 4} textAnchor="middle"
+      fontSize={8} fontWeight={600} fill={corRotulo(data?.[index], sentido)}>
+      {fmt(value, casas, suf)}
+    </text>
   )
 }
 
@@ -108,8 +132,9 @@ export default function PaginaKpi({ kpiId, nome }) {
 
   useEffect(() => { if (unidade) carregar() }, [carregar, unidade])
 
-  const casas = def?.casas_decimais ?? 1
-  const suf   = def?.unidade_medida ?? ''
+  const casas   = def?.casas_decimais ?? 1
+  const suf     = def?.unidade_medida ?? ''
+  const sentido = def?.sentido ?? 'maior'
 
   // 3 resumos YTD + 12 meses. Meta mensal = anual/12 p/ KPI de soma (comparável
   // às colunas); = a própria meta p/ KPI de média (nível alvo por mês).
@@ -118,9 +143,9 @@ export default function PaginaKpi({ kpiId, nome }) {
     const ytdLy    = consolidar(lyMes, agg)
     const metaMes  = meta == null ? null : (agg === 'soma' ? meta / 12 : meta)
     const base = [
-      { cat: `YTD ${ano - 1}`, bar: ytdLy,   ytd: true },
-      { cat: 'YTD Meta',       bar: meta,     ytd: true },
-      { cat: `YTD ${ano}`,     bar: ytdAtual, ytd: true },
+      { cat: `YTD ${ano - 1}`, bar: ytdLy,   ytd: true, metaRef: meta },
+      { cat: 'YTD Meta',       bar: meta,     ytd: true, isMetaBar: true },
+      { cat: `YTD ${ano}`,     bar: ytdAtual, ytd: true, metaRef: meta },
     ]
     for (let m = 1; m <= 12; m++) {
       base.push({
@@ -129,6 +154,7 @@ export default function PaginaKpi({ kpiId, nome }) {
         atual: curMes[m] ?? null,
         meta:  metaMes,
         ly:    lyMes[m] ?? null,
+        metaRef: metaMes,
       })
     }
     return base
@@ -167,7 +193,9 @@ export default function PaginaKpi({ kpiId, nome }) {
             <Legend wrapperStyle={{ fontSize: 11 }} />
             <Bar dataKey="bar" name="Realizado" radius={[4, 4, 0, 0]} maxBarSize={40}>
               {data.map((d, i) => <Cell key={i} fill={d.ytd ? COR_COL_YTD : COR_COL} />)}
-              <LabelList dataKey="bar" position="top" formatter={v => (v == null ? '' : fmt(v, casas, suf))} style={{ fontSize: 8, fill: '#1E3A6E', fontWeight: 600 }} />
+              <LabelList dataKey="bar" content={props => (
+                <RotuloBarra {...props} data={data} sentido={sentido} casas={casas} suf={suf} />
+              )} />
             </Bar>
             <Line type="monotone" dataKey="meta"  name="Meta"          stroke={COR_META}  strokeWidth={2} dot={false} connectNulls={false} strokeDasharray="5 3" />
             <Line type="monotone" dataKey="atual" name="Ano atual"     stroke={COR_ATUAL} strokeWidth={2} dot={{ r: 2 }} connectNulls={false} />
