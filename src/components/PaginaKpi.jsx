@@ -162,6 +162,12 @@ export default function PaginaKpi({ kpiId, nome }) {
 
   const temDados = data.some(d => d.bar != null || d.ly != null)
 
+  // O recharts descarta do conjunto de rótulos as barras nulas ou de altura zero
+  // (valor null ou 0). Logo, o `index` que o LabelList passa é relativo às barras
+  // RENDERIZADAS, não ao `data` completo. Espelhamos o mesmo filtro para o rótulo
+  // casar com a barra certa — senão a cor "escorrega" para o mês vizinho.
+  const barrasRotulo = useMemo(() => data.filter(d => d.bar != null && d.bar !== 0), [data])
+
   return (
     <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-4">
       <div className="flex items-center justify-between gap-3 mb-3 flex-wrap">
@@ -194,7 +200,7 @@ export default function PaginaKpi({ kpiId, nome }) {
             <Bar dataKey="bar" name="Realizado" radius={[4, 4, 0, 0]} maxBarSize={40}>
               {data.map((d, i) => <Cell key={i} fill={d.ytd ? COR_COL_YTD : COR_COL} />)}
               <LabelList dataKey="bar" content={props => (
-                <RotuloBarra {...props} data={data} sentido={sentido} casas={casas} suf={suf} />
+                <RotuloBarra {...props} data={barrasRotulo} sentido={sentido} casas={casas} suf={suf} />
               )} />
             </Bar>
             <Line type="monotone" dataKey="meta"  name="Meta"          stroke={COR_META}  strokeWidth={2} dot={false} connectNulls={false} strokeDasharray="5 3" />
