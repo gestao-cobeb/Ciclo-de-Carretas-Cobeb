@@ -70,6 +70,8 @@ export default function GraficosAgenteMarcacao() {
   const [curva, setCurva] = useState('')
   const [emb, setEmb] = useState('')
   const [foco, setFoco] = useState('tudo')      // 'tudo' | 'out' | 'over'
+  const [stockout, setStockout] = useState('')  // '' = todos | 'sim' = só cesta foco (stockout)
+  const [sub1dia, setSub1dia] = useState(false) // só SKUs com cobertura < 1 dia de estoque
   const [busca, setBusca] = useState('')        // busca aproximada por descrição/sku
   const [sugestoes, setSugestoes] = useState(_cacheSug ?? [])
   const [loading, setLoading] = useState(!_cacheSug)
@@ -106,8 +108,10 @@ export default function GraficosAgenteMarcacao() {
     const q = busca.trim().toLowerCase()   // busca aproximada: "corona" casa todo corona
     return sugestoes.filter((s) =>
       (!cd || s.unidade_id === cd) && (!curva || s.curva === curva) && (!emb || s.embalagem === emb) &&
+      (stockout !== 'sim' || s.cesta_foco) &&
+      (!sub1dia || (s.dias_atual != null && s.dias_atual < 1)) &&
       (!q || `${s.descricao ?? ''} ${s.sku ?? ''}`.toLowerCase().includes(q)))
-  }, [sugestoes, cd, curva, emb, busca])
+  }, [sugestoes, cd, curva, emb, stockout, sub1dia, busca])
 
   // Consolida por SKU (soma os CDs quando o filtro é "Todos"), evitando duplicar item.
   const dispersao = useMemo(() => {
@@ -163,6 +167,17 @@ export default function GraficosAgenteMarcacao() {
           <option value="out">Out (abaixo do objetivo)</option>
           <option value="over">Over (acima do máximo)</option>
         </select>
+        <select value={stockout} onChange={(e) => setStockout(e.target.value)}
+          title="Só SKUs da cesta foco (stockout)"
+          className="border border-cobeb-border rounded-lg px-2 py-1 text-xs bg-white">
+          <option value="">Stockout: todos</option>
+          <option value="sim">Stockout: sim (cesta foco)</option>
+        </select>
+        <label className="flex items-center gap-1.5 text-xs text-slate-600 border border-cobeb-border rounded-lg px-2 py-1 bg-white cursor-pointer"
+          title="Só SKUs com cobertura abaixo de 1 dia de estoque">
+          <input type="checkbox" checked={sub1dia} onChange={(e) => setSub1dia(e.target.checked)} />
+          <span className="font-semibold text-red-600">&lt; 1 dia</span>
+        </label>
         <div className="relative flex-1 min-w-[150px] max-w-[240px]">
           <input value={busca} onChange={(e) => setBusca(e.target.value)}
             placeholder="Buscar produto (ex.: corona)"
