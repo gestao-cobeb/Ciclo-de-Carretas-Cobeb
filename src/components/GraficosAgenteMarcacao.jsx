@@ -72,6 +72,7 @@ export default function GraficosAgenteMarcacao() {
   const [foco, setFoco] = useState('tudo')      // 'tudo' | 'out' | 'over'
   const [stockout, setStockout] = useState('')  // '' = todos | 'sim' = só cesta foco (stockout)
   const [sub1dia, setSub1dia] = useState(false) // só SKUs com cobertura < 1 dia de estoque
+  const [statusSel, setStatusSel] = useState(null) // status clicado no gráfico de portfólio (filtra a tabela)
   const [busca, setBusca] = useState('')        // busca aproximada por descrição/sku
   const [sugestoes, setSugestoes] = useState(_cacheSug ?? [])
   const [loading, setLoading] = useState(!_cacheSug)
@@ -138,6 +139,30 @@ export default function GraficosAgenteMarcacao() {
     for (const s of filtradas) { const st = statusEstoque(s); c[st] = (c[st] ?? 0) + 1 }
     return ORDEM.map((st) => ({ status: st, qtd: c[st] ?? 0 }))
   }, [filtradas])
+
+  const nomeUnidade = useMemo(() => {
+    const m = {}; for (const u of unidades) m[u.id] = u.nome; return m
+  }, [unidades])
+
+  // Tabela do portfólio: uma linha por SKU×CD (como o gráfico conta), já com o
+  // status. Respeita todos os filtros superiores (via filtradas) e, se houver
+  // status selecionado no gráfico, só as linhas daquele status.
+  const tabela = useMemo(() => {
+    const rows = filtradas.map((s) => ({
+      unidade: nomeUnidade[s.unidade_id] ?? '—',
+      sku: String(s.sku),
+      descricao: s.descricao ?? '',
+      objetivo: s.obj_pl ?? 0,
+      maximo: s.max_pl ?? 0,
+      estoque: s.estoque_pl ?? 0,
+      status: statusEstoque(s),
+    }))
+    const filt = statusSel ? rows.filter((r) => r.status === statusSel) : rows
+    return filt.sort((a, b) =>
+      ORDEM.indexOf(a.status) - ORDEM.indexOf(b.status)
+      || a.unidade.localeCompare(b.unidade)
+      || a.sku.localeCompare(b.sku))
+  }, [filtradas, nomeUnidade, statusSel])
 
   return (
     <>
@@ -236,18 +261,80 @@ export default function GraficosAgenteMarcacao() {
           <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-4">
             <p className="text-cobeb-text font-semibold text-sm mb-1">Situação do Portfólio — SKUs por status de estoque</p>
             <p className="text-slate-400 text-xs mb-3">Classificação pela cobertura de hoje vs. política (mín/obj/máx).</p>
+            <p className="text-slate-400 text-[11px] mb-2">Toque numa barra para filtrar a tabela abaixo por aquele status.</p>
             <ResponsiveContainer width="100%" height={280}>
               <BarChart data={portfolio} margin={{ top: 16, right: 12, left: 4, bottom: 4 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eef2f7" />
                 <XAxis dataKey="status" tick={{ fontSize: 11 }} />
                 <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                <Tooltip formatter={(v) => [`${v} SKUs`, 'Qtd']} />
-                <Bar dataKey="qtd" radius={[4, 4, 0, 0]}>
+                <Tooltip formatter={(v) => [`${v} SKUs`, 'Qtd']} cursor={{ fill: '#f1f5f9' }} />
+                <Bar dataKey="qtd" radius={[4, 4, 0, 0]} cursor="pointer"
+                  onClick={(d) => {
+                    const st = d?.status ?? d?.payload?.status
+                    setStatusSel((prev) => (prev === st ? null : st))
+                  }}>
                   <LabelList dataKey="qtd" position="top" style={{ fontSize: 11, fill: '#334155', fontWeight: 700 }} />
-                  {portfolio.map((p) => <Cell key={p.status} fill={CORES[p.status]} />)}
+                  {portfolio.map((p) => (
+                    <Cell key={p.status} fill={CORES[p.status]}
+                      fillOpacity={statusSel && statusSel !== p.status ? 0.3 : 1} />
+                  ))}
                 </Bar>
               </BarChart>
             </ResponsiveContainer>
+          </div>
+
+          {/* Tabela do portfólio (clica na barra acima p/ filtrar por status) */}
+          <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-4">
+            <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
+              <div>
+                <p className="text-cobeb-text font-semibold text-sm">Detalhe do Portfólio por SKU</p>
+                <p className="text-slate-400 text-xs">
+                  {tabela.length} linha{tabela.length !== 1 ? 's' : ''}
+                  {statusSel ? <> · filtrando por <b style={{ color: CORES[statusSel] }}>{statusSel}</b></> : ' · todos os status'}
+                </p>
+              </div>
+              {statusSel && (
+                <button onClick={() => setStatusSel(null)}
+                  className="text-xs font-semibold text-cobeb-navy border border-cobeb-border rounded-lg px-2.5 py-1 hover:bg-slate-50">
+                  Limpar status ×
+                </button>
+              )}
+            </div>
+            <div className="overflow-x-auto max-h-[480px] overflow-y-auto">
+              <table className="w-full text-xs border-collapse">
+                <thead className="sticky top-0 bg-cobeb-sky/60 text-cobeb-text">
+                  <tr>
+                    <th className="text-left font-semibold px-2 py-2">Unidade (CD)</th>
+                    <th className="text-left font-semibold px-2 py-2">Código</th>
+                    <th className="text-left font-semibold px-2 py-2 min-w-[160px]">Descrição</th>
+                    <th className="text-right font-semibold px-2 py-2">Qtd Paletes Objetivo</th>
+                    <th className="text-right font-semibold px-2 py-2">Qtd Paletes Máx</th>
+                    <th className="text-right font-semibold px-2 py-2">Estoque Real Palete</th>
+                    <th className="text-center font-semibold px-2 py-2">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tabela.length === 0 ? (
+                    <tr><td colSpan={7} className="text-center text-slate-400 py-6">Nenhum SKU para os filtros atuais.</td></tr>
+                  ) : tabela.map((r, i) => (
+                    <tr key={`${r.unidade}-${r.sku}-${i}`} className="border-b border-cobeb-border/50 hover:bg-slate-50">
+                      <td className="px-2 py-1.5 text-cobeb-text">{r.unidade}</td>
+                      <td className="px-2 py-1.5 text-slate-600">{r.sku}</td>
+                      <td className="px-2 py-1.5 text-slate-600">{r.descricao}</td>
+                      <td className="px-2 py-1.5 text-right text-amber-600 font-medium">{fmt(r.objetivo)}</td>
+                      <td className="px-2 py-1.5 text-right text-blue-500 font-medium">{fmt(r.maximo)}</td>
+                      <td className="px-2 py-1.5 text-right text-cobeb-navy font-semibold">{fmt(r.estoque)}</td>
+                      <td className="px-2 py-1.5 text-center">
+                        <span className="inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold text-white whitespace-nowrap"
+                          style={{ backgroundColor: CORES[r.status] }}>
+                          {r.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </>
       )}
