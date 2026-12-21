@@ -10,6 +10,22 @@ import { sugerirPuxadaDiaria } from '../lib/marcacao/calculo'
 
 const fmt = (n) => Number(n ?? 0).toLocaleString('pt-BR', { maximumFractionDigits: 1 })
 
+// Nome canônico da fábrica, igual ao Agente de Marcação — casa o nome da fábrica
+// da sugestão com o `fabrica_nome` do marc_estoque_fabrica (Painel de Estoque CIA).
+function canonFab(s) {
+  const u = String(s ?? '').toUpperCase()
+    .replace(/[ÂÁÀÃÄ]/g, 'A').replace(/[ÉÊÈË]/g, 'E').replace(/[ÍÎÌÏ]/g, 'I')
+    .replace(/[ÓÔÒÕÖ]/g, 'O').replace(/[ÚÛÙÜ]/g, 'U').replace(/Ç/g, 'C')
+    .replace(/\s+/g, ' ').trim()
+  if (!u) return ''
+  if (u.includes('NOVA MINAS')) return 'NOVA_MINAS'
+  if (u.includes('MINAS')) return 'MINAS'
+  if (u.includes('SETE LAGOAS') || u === 'CDR') return 'SETE_LAGOAS'
+  if (u.includes('UBERLAND')) return 'UBERLANDIA'
+  if (u.includes('7 LAGOAS') || u === 'HUB') return 'HUB'
+  return u
+}
+
 // Gera e baixa uma planilha (.xls; fallback .xlsx) a partir de array-de-arrays.
 function baixarPlanilha(nomeBase, aoa, sheetName) {
   const ws = XLSX.utils.aoa_to_sheet(aoa)
@@ -90,6 +106,7 @@ export default function GraficosAgenteMarcacao() {
   const [statusSel, setStatusSel] = useState(null) // status clicado no gráfico de portfólio (filtra a tabela)
   const [busca, setBusca] = useState('')        // busca aproximada por descrição/sku
   const [sugestoes, setSugestoes] = useState(_cacheSug ?? [])
+  const [saldoFab, setSaldoFab] = useState({})  // `${canonFab}|${sku}` -> D2 (paletes) na fábrica
   const [loading, setLoading] = useState(!_cacheSug)
   const [erro, setErro] = useState(null)
 
@@ -112,6 +129,20 @@ export default function GraficosAgenteMarcacao() {
   useEffect(() => {
     supabase.from('unidades').select('id, nome').eq('tipo', 'revenda').eq('ativo', true).order('nome')
       .then(({ data }) => setUnidades(data ?? []))
+  }, [])
+
+  // Saldo D2 por fábrica×SKU (marc_estoque_fabrica, Painel de Estoque CIA): base
+  // da coluna "Falta na Fábrica". Indexa por (fábrica canônica | sku) → soma do D2.
+  useEffect(() => {
+    supabase.from('marc_estoque_fabrica').select('fabrica_nome, sku, d2')
+      .then(({ data }) => {
+        const m = {}
+        for (const r of data ?? []) {
+          const key = `${canonFab(r.fabrica_nome)}|${String(r.sku)}`
+          m[key] = (m[key] ?? 0) + (Number(r.d2) || 0)
+        }
+        setSaldoFab(m)
+      })
   }, [])
 
   // Busca só se não há cache (primeira vez). Remontagem pelo filtro da página reusa o cache.
@@ -163,28 +194,40 @@ export default function GraficosAgenteMarcacao() {
   // status. Respeita todos os filtros superiores (via filtradas) e, se houver
   // status selecionado no gráfico, só as linhas daquele status.
   const tabela = useMemo(() => {
-    const rows = filtradas.map((s) => ({
-      unidade: nomeUnidade[s.unidade_id] ?? '—',
-      sku: String(s.sku),
-      descricao: s.descricao ?? '',
-      objetivo: s.obj_pl ?? 0,
-      maximo: s.max_pl ?? 0,
-      estoque: s.estoque_pl ?? 0,
-      d0: s.d0_paletes ?? 0,
-      d1: s.d1_paletes ?? 0,
-      status: statusEstoque(s),
-    }))
+    // Falta na Fábrica = mesma regra do Agente de Marcação (status_cia): saldo D2
+    // da fábrica < 10 pl, ou saldo < sugestão → Falta. Sem dado importado → '—'.
+    const temFab = Object.keys(saldoFab).length > 0
+    const rows = filtradas.map((s) => {
+      const fabKey = canonFab(s.fabrica)
+      let faltaFabrica = '—'
+      if (temFab && fabKey) {
+        const saldo = saldoFab[`${fabKey}|${String(s.sku)}`] ?? 0
+        faltaFabrica = (saldo < 10 || (s.paletes_sugeridos ?? 0) > saldo) ? 'Falta' : 'OK'
+      }
+      return {
+        unidade: nomeUnidade[s.unidade_id] ?? '—',
+        sku: String(s.sku),
+        descricao: s.descricao ?? '',
+        objetivo: s.obj_pl ?? 0,
+        maximo: s.max_pl ?? 0,
+        estoque: s.estoque_pl ?? 0,
+        d0: s.d0_paletes ?? 0,
+        d1: s.d1_paletes ?? 0,
+        faltaFabrica,
+        status: statusEstoque(s),
+      }
+    })
     const filt = statusSel ? rows.filter((r) => r.status === statusSel) : rows
     return filt.sort((a, b) =>
       ORDEM.indexOf(a.status) - ORDEM.indexOf(b.status)
       || a.unidade.localeCompare(b.unidade)
       || a.sku.localeCompare(b.sku))
-  }, [filtradas, nomeUnidade, statusSel])
+  }, [filtradas, nomeUnidade, statusSel, saldoFab])
 
   function exportarTabela() {
     const header = ['Unidade (CD)', 'Código', 'Descrição', 'Qtd Paletes Objetivo',
-      'Qtd Paletes Máx', 'Estoque Real Palete', 'D0 (paletes)', 'D1 (paletes)', 'Status']
-    const rows = tabela.map((r) => [r.unidade, r.sku, r.descricao, r.objetivo, r.maximo, r.estoque, r.d0, r.d1, r.status])
+      'Qtd Paletes Máx', 'Estoque Real Palete', 'D0 (paletes)', 'D1 (paletes)', 'Falta na Fábrica', 'Status']
+    const rows = tabela.map((r) => [r.unidade, r.sku, r.descricao, r.objetivo, r.maximo, r.estoque, r.d0, r.d1, r.faltaFabrica, r.status])
     const nome = `portfolio_estoque${statusSel ? '_' + statusSel.replace(/[^\w]+/g, '_') : ''}`
     baixarPlanilha(nome, [header, ...rows], 'Portfólio')
   }
@@ -343,12 +386,13 @@ export default function GraficosAgenteMarcacao() {
                     <th className="text-right font-semibold px-2 py-2">Estoque Real Palete</th>
                     <th className="text-right font-semibold px-2 py-2">D0 (paletes)</th>
                     <th className="text-right font-semibold px-2 py-2">D1 (paletes)</th>
+                    <th className="text-center font-semibold px-2 py-2">Falta na Fábrica</th>
                     <th className="text-center font-semibold px-2 py-2">Status</th>
                   </tr>
                 </thead>
                 <tbody>
                   {tabela.length === 0 ? (
-                    <tr><td colSpan={9} className="text-center text-slate-400 py-6">Nenhum SKU para os filtros atuais.</td></tr>
+                    <tr><td colSpan={10} className="text-center text-slate-400 py-6">Nenhum SKU para os filtros atuais.</td></tr>
                   ) : tabela.map((r, i) => (
                     <tr key={`${r.unidade}-${r.sku}-${i}`} className="border-b border-cobeb-border/50 hover:bg-slate-50">
                       <td className="px-2 py-1.5 text-cobeb-text">{r.unidade}</td>
@@ -359,6 +403,13 @@ export default function GraficosAgenteMarcacao() {
                       <td className="px-2 py-1.5 text-right text-cobeb-navy font-semibold">{fmt(r.estoque)}</td>
                       <td className="px-2 py-1.5 text-right text-emerald-600">{fmt(r.d0)}</td>
                       <td className="px-2 py-1.5 text-right text-teal-600">{fmt(r.d1)}</td>
+                      <td className="px-2 py-1.5 text-center">
+                        {r.faltaFabrica === 'Falta' ? (
+                          <span className="inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold bg-red-100 text-red-700 border border-red-200">Falta</span>
+                        ) : r.faltaFabrica === 'OK' ? (
+                          <span className="inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-700 border border-emerald-200">OK</span>
+                        ) : <span className="text-slate-400">—</span>}
+                      </td>
                       <td className="px-2 py-1.5 text-center">
                         <span className="inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold text-white whitespace-nowrap"
                           style={{ backgroundColor: CORES[r.status] }}>
