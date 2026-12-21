@@ -5,10 +5,15 @@ import { supabase } from './supabase'
 // com as sub-guias fixas de Puxada (estoque/furo/planejamento/frota).
 export const KPI_TAB_PREFIX = 'kpi:'
 
-// O KPI "Cancelamento" não vira sub-guia própria: o gráfico dele é embutido no
-// fim da aba "Furo e Cancelamento". Identifica pelo nome.
+// Os KPIs "Cancelamento" e "Furo de Puxada" não viram sub-guia própria: os
+// gráficos deles são embutidos no fim da aba "Furo e Cancelamento" (Cancelamento
+// primeiro, Furo de Puxada logo abaixo). Identifica pelo nome.
 export function ehCancelamento(label) {
   return String(label ?? '').trim().toLowerCase().includes('cancelamento')
+}
+
+export function ehFuro(label) {
+  return String(label ?? '').trim().toLowerCase().includes('furo')
 }
 
 // Sub-guias dinâmicas do Dashboard Puxada: uma por KPI ativo cadastrado no

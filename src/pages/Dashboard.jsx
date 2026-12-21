@@ -12,7 +12,7 @@ import GraficosAgenteMarcacao from '../components/GraficosAgenteMarcacao'
 import { supabase } from '../lib/supabase'
 import { fetchInChunks } from '../lib/dbChunk'
 import { SUBABAS } from '../lib/dashboardSubtabs'
-import { useKpiTabs, KPI_TAB_PREFIX, ehCancelamento } from '../lib/useKpiSubtabs'
+import { useKpiTabs, KPI_TAB_PREFIX, ehCancelamento, ehFuro } from '../lib/useKpiSubtabs'
 import PaginaKpi from '../components/PaginaKpi'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -3566,8 +3566,10 @@ export default function Dashboard({ mode = 'armazem' }) {
   const kpiTabs  = useKpiTabs()
   const isKpiTab = mode === 'puxada' && !!subAba?.startsWith(KPI_TAB_PREFIX)
   const kpiAtual = isKpiTab ? kpiTabs.find(t => t.id === subAba) : null
-  // KPI "Cancelamento": não é guia própria — o gráfico entra no fim da aba Furo.
+  // KPIs "Cancelamento" e "Furo de Puxada": não são guia própria — os gráficos
+  // entram no fim da aba Furo (Cancelamento primeiro, Furo de Puxada abaixo).
   const kpiCancel = kpiTabs.find(t => ehCancelamento(t.label))
+  const kpiFuro   = kpiTabs.find(t => ehFuro(t.label))
 
   function resetFiltros() {
     setFiltroUnidade(''); setFiltroFrota(''); setFiltroFabrica(''); setFiltroCavalo(''); setFiltroTurno('')
@@ -3786,6 +3788,9 @@ export default function Dashboard({ mode = 'armazem' }) {
                 />
                 {kpiCancel && (
                   <PaginaKpi kpiId={kpiCancel.id.slice(KPI_TAB_PREFIX.length)} nome={kpiCancel.label} />
+                )}
+                {kpiFuro && (
+                  <PaginaKpi kpiId={kpiFuro.id.slice(KPI_TAB_PREFIX.length)} nome={kpiFuro.label} />
                 )}
               </>
             )}
