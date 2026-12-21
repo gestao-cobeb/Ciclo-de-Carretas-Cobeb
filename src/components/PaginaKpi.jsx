@@ -67,8 +67,8 @@ function KpiTooltip({ active, payload, label, casas, suf }) {
 function RotuloBarra({ x, y, width, value, index, data, sentido, casas, suf }) {
   if (value == null) return null
   return (
-    <text x={x + width / 2} y={y - 4} textAnchor="middle"
-      fontSize={8} fontWeight={600} fill={corRotulo(data?.[index], sentido)}>
+    <text x={x + width / 2} y={y - 5} textAnchor="middle"
+      fontSize={11} fontWeight={700} fill={corRotulo(data?.[index], sentido)}>
       {fmt(value, casas, suf)}
     </text>
   )
