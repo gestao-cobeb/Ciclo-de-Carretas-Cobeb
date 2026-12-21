@@ -2,12 +2,27 @@ import { useState, useEffect, useMemo, useCallback } from 'react'
 import {
   BarChart, Bar, ComposedChart, Scatter, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell, LabelList, CartesianGrid, Legend,
 } from 'recharts'
-import { PackageSearch, AlertCircle, RefreshCw } from 'lucide-react'
+import { PackageSearch, AlertCircle, RefreshCw, Download } from 'lucide-react'
+import * as XLSX from 'xlsx'
 import { supabase } from '../lib/supabase'
 import { carregarDadosMarcacao } from '../lib/marcacao/loader'
 import { sugerirPuxadaDiaria } from '../lib/marcacao/calculo'
 
 const fmt = (n) => Number(n ?? 0).toLocaleString('pt-BR', { maximumFractionDigits: 1 })
+
+// Gera e baixa uma planilha (.xls; fallback .xlsx) a partir de array-de-arrays.
+function baixarPlanilha(nomeBase, aoa, sheetName) {
+  const ws = XLSX.utils.aoa_to_sheet(aoa)
+  const wb = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(wb, ws, String(sheetName).slice(0, 31))
+  let buf, ext
+  try { buf = XLSX.write(wb, { type: 'array', bookType: 'biff8' }); ext = 'xls' }
+  catch { buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }); ext = 'xlsx' }
+  const url = URL.createObjectURL(new Blob([buf], { type: 'application/octet-stream' }))
+  const a = document.createElement('a')
+  a.href = url; a.download = `${nomeBase}.${ext}`; a.click()
+  URL.revokeObjectURL(url)
+}
 
 // Cache de módulo: sobrevive a remontagens (ex.: quando o filtro da página recarrega
 // a Dashboard). O gráfico NÃO depende do filtro da página nem busca de novo ao remontar
@@ -164,6 +179,14 @@ export default function GraficosAgenteMarcacao() {
       || a.sku.localeCompare(b.sku))
   }, [filtradas, nomeUnidade, statusSel])
 
+  function exportarTabela() {
+    const header = ['Unidade (CD)', 'Código', 'Descrição', 'Qtd Paletes Objetivo',
+      'Qtd Paletes Máx', 'Estoque Real Palete', 'Status']
+    const rows = tabela.map((r) => [r.unidade, r.sku, r.descricao, r.objetivo, r.maximo, r.estoque, r.status])
+    const nome = `portfolio_estoque${statusSel ? '_' + statusSel.replace(/[^\w]+/g, '_') : ''}`
+    baixarPlanilha(nome, [header, ...rows], 'Portfólio')
+  }
+
   return (
     <>
       {/* Filtro próprio */}
@@ -293,12 +316,18 @@ export default function GraficosAgenteMarcacao() {
                   {statusSel ? <> · filtrando por <b style={{ color: CORES[statusSel] }}>{statusSel}</b></> : ' · todos os status'}
                 </p>
               </div>
-              {statusSel && (
-                <button onClick={() => setStatusSel(null)}
-                  className="text-xs font-semibold text-cobeb-navy border border-cobeb-border rounded-lg px-2.5 py-1 hover:bg-slate-50">
-                  Limpar status ×
+              <div className="flex items-center gap-2">
+                {statusSel && (
+                  <button onClick={() => setStatusSel(null)}
+                    className="text-xs font-semibold text-cobeb-navy border border-cobeb-border rounded-lg px-2.5 py-1 hover:bg-slate-50">
+                    Limpar status ×
+                  </button>
+                )}
+                <button onClick={exportarTabela} disabled={tabela.length === 0}
+                  className="flex items-center gap-1.5 text-xs font-semibold text-white bg-emerald-600 rounded-lg px-2.5 py-1 hover:bg-emerald-700 disabled:opacity-50">
+                  <Download size={13} /> Exportar .xls
                 </button>
-              )}
+              </div>
             </div>
             <div className="overflow-x-auto max-h-[480px] overflow-y-auto">
               <table className="w-full text-xs border-collapse">
