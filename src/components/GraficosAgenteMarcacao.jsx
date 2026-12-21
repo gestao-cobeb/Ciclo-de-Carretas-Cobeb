@@ -302,7 +302,7 @@ export default function GraficosAgenteMarcacao() {
             </div>
             <div className="overflow-x-auto max-h-[480px] overflow-y-auto">
               <table className="w-full text-xs border-collapse">
-                <thead className="sticky top-0 bg-cobeb-sky/60 text-cobeb-text">
+                <thead className="sticky top-0 z-10 bg-cobeb-sky text-cobeb-text">
                   <tr>
                     <th className="text-left font-semibold px-2 py-2">Unidade (CD)</th>
                     <th className="text-left font-semibold px-2 py-2">Código</th>
