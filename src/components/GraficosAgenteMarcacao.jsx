@@ -170,6 +170,8 @@ export default function GraficosAgenteMarcacao() {
       objetivo: s.obj_pl ?? 0,
       maximo: s.max_pl ?? 0,
       estoque: s.estoque_pl ?? 0,
+      d0: s.d0_paletes ?? 0,
+      d1: s.d1_paletes ?? 0,
       status: statusEstoque(s),
     }))
     const filt = statusSel ? rows.filter((r) => r.status === statusSel) : rows
@@ -181,8 +183,8 @@ export default function GraficosAgenteMarcacao() {
 
   function exportarTabela() {
     const header = ['Unidade (CD)', 'Código', 'Descrição', 'Qtd Paletes Objetivo',
-      'Qtd Paletes Máx', 'Estoque Real Palete', 'Status']
-    const rows = tabela.map((r) => [r.unidade, r.sku, r.descricao, r.objetivo, r.maximo, r.estoque, r.status])
+      'Qtd Paletes Máx', 'Estoque Real Palete', 'D0 (paletes)', 'D1 (paletes)', 'Status']
+    const rows = tabela.map((r) => [r.unidade, r.sku, r.descricao, r.objetivo, r.maximo, r.estoque, r.d0, r.d1, r.status])
     const nome = `portfolio_estoque${statusSel ? '_' + statusSel.replace(/[^\w]+/g, '_') : ''}`
     baixarPlanilha(nome, [header, ...rows], 'Portfólio')
   }
@@ -339,12 +341,14 @@ export default function GraficosAgenteMarcacao() {
                     <th className="text-right font-semibold px-2 py-2">Qtd Paletes Objetivo</th>
                     <th className="text-right font-semibold px-2 py-2">Qtd Paletes Máx</th>
                     <th className="text-right font-semibold px-2 py-2">Estoque Real Palete</th>
+                    <th className="text-right font-semibold px-2 py-2">D0 (paletes)</th>
+                    <th className="text-right font-semibold px-2 py-2">D1 (paletes)</th>
                     <th className="text-center font-semibold px-2 py-2">Status</th>
                   </tr>
                 </thead>
                 <tbody>
                   {tabela.length === 0 ? (
-                    <tr><td colSpan={7} className="text-center text-slate-400 py-6">Nenhum SKU para os filtros atuais.</td></tr>
+                    <tr><td colSpan={9} className="text-center text-slate-400 py-6">Nenhum SKU para os filtros atuais.</td></tr>
                   ) : tabela.map((r, i) => (
                     <tr key={`${r.unidade}-${r.sku}-${i}`} className="border-b border-cobeb-border/50 hover:bg-slate-50">
                       <td className="px-2 py-1.5 text-cobeb-text">{r.unidade}</td>
@@ -353,6 +357,8 @@ export default function GraficosAgenteMarcacao() {
                       <td className="px-2 py-1.5 text-right text-amber-600 font-medium">{fmt(r.objetivo)}</td>
                       <td className="px-2 py-1.5 text-right text-blue-500 font-medium">{fmt(r.maximo)}</td>
                       <td className="px-2 py-1.5 text-right text-cobeb-navy font-semibold">{fmt(r.estoque)}</td>
+                      <td className="px-2 py-1.5 text-right text-emerald-600">{fmt(r.d0)}</td>
+                      <td className="px-2 py-1.5 text-right text-teal-600">{fmt(r.d1)}</td>
                       <td className="px-2 py-1.5 text-center">
                         <span className="inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold text-white whitespace-nowrap"
                           style={{ backgroundColor: CORES[r.status] }}>

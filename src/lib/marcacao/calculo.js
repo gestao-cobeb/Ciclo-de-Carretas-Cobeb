@@ -121,7 +121,7 @@ function solComerciaisHl(solPorUS, unidade, sku, hpp) {
 function marcacaoD01(d0d1, unidade, sku, hpp, fatorHecto, hoje) {
   const h = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate())
   const amanha = new Date(h); amanha.setDate(h.getDate() + 1)
-  let pal = 0, hl = 0, caixas = 0, d0cx = 0, d1cx = 0
+  let pal = 0, hl = 0, caixas = 0, d0cx = 0, d1cx = 0, d0pal = 0, d1pal = 0
   for (const r of d0d1 ?? []) {
     if (r.unidade_id !== unidade || String(r.sku) !== String(sku)) continue
     const dm = toDate(r.data_marcacao)
@@ -133,12 +133,12 @@ function marcacaoD01(d0d1, unidade, sku, hpp, fatorHecto, hoje) {
       const cx = num(r.qtd_caixas)
       pal += p
       caixas += cx
-      if (ehD0) d0cx += cx; else d1cx += cx
+      if (ehD0) { d0cx += cx; d0pal += p } else { d1cx += cx; d1pal += p }
       if (cx > 0 && fatorHecto > 0) hl += cx * fatorHecto
       else if (hpp > 0) hl += p * hpp
     }
   }
-  return { paletes: pal, hl, caixas, d0_caixas: d0cx, d1_caixas: d1cx }
+  return { paletes: pal, hl, caixas, d0_caixas: d0cx, d1_caixas: d1cx, d0_paletes: d0pal, d1_paletes: d1pal }
 }
 
 /** Converte HL → caixas via fator_hecto (HL por caixa). null se indeterminável. */
@@ -239,7 +239,7 @@ export function sugerirPuxadaDiaria(dados, opts = {}) {
         venda_pond_cx: vendaPondCx == null ? null : r1(vendaPondCx),
         venda_tendencia: null, venda_delta_pct: null,
         estoque_hl: estoqueBrutoHl, estoque_cx: estCxSH,
-        d0_caixas: 0, d1_caixas: 0, d01_caixas: 0, saldo_efetivo_cx: estCxSH,
+        d0_caixas: 0, d1_caixas: 0, d0_paletes: 0, d1_paletes: 0, d01_caixas: 0, saldo_efetivo_cx: estCxSH,
         hl_por_palete: hpp, produto_novo: false, estimativa_info: null, marcacao_d01_paletes: 0,
         tem_demanda: temDemanda, demanda_mes: demandaMes,
       })
@@ -268,7 +268,7 @@ export function sugerirPuxadaDiaria(dados, opts = {}) {
         venda_pond_cx: vendaPondCx == null ? null : r1(vendaPondCx),
         venda_tendencia: null, venda_delta_pct: null,
         estoque_hl: estoqueBrutoHl, estoque_cx: estCxSP,
-        d0_caixas: 0, d1_caixas: 0, d01_caixas: 0, saldo_efetivo_cx: estCxSP,
+        d0_caixas: 0, d1_caixas: 0, d0_paletes: 0, d1_paletes: 0, d01_caixas: 0, saldo_efetivo_cx: estCxSP,
         hl_por_palete: hpp, produto_novo: false, estimativa_info: null, marcacao_d01_paletes: 0,
         tem_demanda: temDemanda, demanda_mes: demandaMes,
       })
@@ -366,6 +366,7 @@ export function sugerirPuxadaDiaria(dados, opts = {}) {
       max_pl: hpp > 0 && vendaDia > 0 ? r1((maxDias * vendaDia) / hpp) : null,
       obj_pl: hpp > 0 && vendaDia > 0 ? r1((objDias * vendaDia) / hpp) : null,
       d0_caixas: r1(d01.d0_caixas), d1_caixas: r1(d01.d1_caixas),
+      d0_paletes: r1(d01.d0_paletes), d1_paletes: r1(d01.d1_paletes),
       d01_caixas: r1(d01Cx), saldo_efetivo_cx: saldoEfetivoCx,
       hl_por_palete: hpp, produto_novo: produtoNovo, estimativa_info: estimativaInfo,
       marcacao_d01_paletes: r1(d01.paletes),
