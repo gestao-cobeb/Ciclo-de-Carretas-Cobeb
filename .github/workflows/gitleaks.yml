@@ -1,0 +1,84 @@
+# gitleaks: procura segredos (senha, chave, token) nos commits.
+#
+# Por que o binário e não a gitleaks/gitleaks-action: a action exige a secret
+# GITLEAKS_LICENSE em repositório de ORGANIZAÇÃO (o README dela: "Only required
+# for Organizations, not personal accounts"), e a gestao-cobeb é organização.
+# Sem licença cadastrada, a action falharia sempre. Aqui baixamos o binário
+# oficial (licença MIT) do GitHub Releases e conferimos o sha256 publicado no
+# gitleaks_<versão>_checksums.txt antes de rodar.
+#
+# O que é varrido:
+# - pull_request: só os commits do PR (base..head);
+# - push no main: só os commits do push (before..after);
+# - Run workflow (workflow_dispatch) com "historico_completo": o histórico
+#   inteiro, todas as branches (--all).
+# O histórico antigo foi varrido à mão em 14/12/2026 (relatório no PR que criou
+# este arquivo); varrer só o que é novo evita que achado antigo, já relatado,
+# deixe todo PR vermelho. O checkout usa fetch-depth: 0 para ter o histórico.
+#
+# Regras: .gitleaks.toml (padrão do gitleaks + allowlist mínima).
+# --redact: o valor achado nunca aparece no log (o log de repo público é aberto).
+# Para trocar de versão: GITLEAKS_VERSION e GITLEAKS_SHA256 (linha do
+# linux_x64.tar.gz no checksums.txt da release) e o rev do .pre-commit-config.yaml.
+name: gitleaks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      historico_completo:
+        description: "Varrer o histórico inteiro (todas as branches)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  gitleaks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Instalar o gitleaks (binário oficial, sha256 conferido)
+        run: |
+          set -euo pipefail
+          arq="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL -o "$RUNNER_TEMP/$arq" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$arq"
+          echo "${GITLEAKS_SHA256}  $RUNNER_TEMP/$arq" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$arq" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" version
+
+      - name: Procurar segredos
+        env:
+          EVENTO: ${{ github.event_name }}
+          BASE_PR: ${{ github.event.pull_request.base.sha }}
+          HEAD_PR: ${{ github.event.pull_request.head.sha }}
+          ANTES: ${{ github.event.before }}
+          DEPOIS: ${{ github.sha }}
+          COMPLETO: ${{ inputs.historico_completo }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENTO" = "pull_request" ]; then
+            faixa="$BASE_PR..$HEAD_PR"
+          elif [ "$EVENTO" = "workflow_dispatch" ] && [ "$COMPLETO" = "true" ]; then
+            faixa="--all"
+          elif [ "$EVENTO" = "push" ] && [ -n "$ANTES" ] \
+               && ! printf '%s' "$ANTES" | grep -qE '^0+$' \
+               && git cat-file -e "${ANTES}^{commit}" 2>/dev/null; then
+            faixa="$ANTES..$DEPOIS"
+          else
+            # 1º push, push forçado ou Run workflow sem histórico: só o último commit.
+            faixa="-1 $DEPOIS"
+          fi
+          echo "Varrendo: $faixa"
+          "$RUNNER_TEMP/gitleaks" git --redact --verbose --no-banner --log-opts="$faixa" .

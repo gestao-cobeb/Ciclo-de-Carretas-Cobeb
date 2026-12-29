@@ -1,0 +1,16 @@
+# Regras do gitleaks (usadas pelo hook do pre-commit e pelo workflow gitleaks).
+# Vale o conjunto padrão do gitleaks; a allowlist abaixo é MÍNIMA: só arquivos
+# inteiros que não guardam segredo (lockfile, modelo de .env com valores de
+# exemplo). Nunca liberar pasta inteira nem esconder segredo real aqui: segredo
+# real vazado se troca (rotaciona) na origem, não se silencia.
+title = "gitleaks - gestao-cobeb"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Arquivos sem segredo que só dariam falso positivo"
+paths = [
+  '''(^|/)package-lock\.json$''',
+  '''(^|/)\.env\.docker\.example$''',
+]

@@ -1,0 +1,14 @@
+# Hooks do pre-commit (https://pre-commit.com).
+# Ativar uma vez por máquina, na raiz do repositório:
+#   pre-commit install
+# O hook "gitleaks" bloqueia o commit quando o que está no stage tem senha,
+# chave ou token (regras em .gitleaks.toml). Ele compila o gitleaks na versão
+# do "rev" (o pre-commit baixa o Go sozinho se a máquina não tiver).
+# Na máquina que já tem o gitleaks instalado, dá para usar o id
+# "gitleaks-system" no lugar de "gitleaks" (mesmo comando, sem compilar).
+# Mesma versão do .github/workflows/gitleaks.yml: trocar as duas juntas.
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
