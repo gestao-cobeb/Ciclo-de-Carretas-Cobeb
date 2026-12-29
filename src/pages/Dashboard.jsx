@@ -6,10 +6,14 @@ import {
   PieChart, Pie, Cell,
 } from 'recharts'
 import { X, SlidersHorizontal, ChevronLeft, ChevronRight } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
 import DashboardLayout from '../components/DashboardLayout'
 import GraficosAgenteMarcacao from '../components/GraficosAgenteMarcacao'
 import { supabase } from '../lib/supabase'
 import { fetchInChunks } from '../lib/dbChunk'
+import { SUBABAS } from '../lib/dashboardSubtabs'
+import { useKpiTabs, KPI_TAB_PREFIX, ehCancelamento, ehFuro } from '../lib/useKpiSubtabs'
+import PaginaKpi from '../components/PaginaKpi'
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -2581,6 +2585,277 @@ function GraficoViagemVsBlitz({ data, filtros }) {
   )
 }
 
+function AderenciaBlitzTooltip({ active, payload, label }) {
+  if (!active || !payload?.length) return null
+  const p = payload[0].payload
+  return (
+    <div style={{
+      background: '#fff', border: '1px solid #BFDBFE',
+      borderRadius: 12, padding: '10px 14px', fontSize: 12, boxShadow: '0 4px 12px rgba(0,0,0,.08)',
+    }}>
+      <p style={{ fontWeight: 600, color: '#1E3A6E', marginBottom: 4 }}>{label}</p>
+      <p style={{ color: '#7C3AED', fontWeight: 700 }}>{p.pct == null ? '—' : `${p.pct}% de aderência`}</p>
+      <p style={{ color: '#94A3B8', marginTop: 2 }}>{p.blitz ?? 0} blitz / {p.viagens ?? 0} viagens</p>
+    </div>
+  )
+}
+
+function renderPctAderLabel({ x, y, value }) {
+  if (value == null) return null
+  return (
+    <text x={x} y={y - 8} textAnchor="middle" fontSize={10} fontWeight={600} fill="#7C3AED">
+      {value}%
+    </text>
+  )
+}
+
+// % de aderência à blitz por período = blitz realizadas ÷ viagens com tarefa.
+// Usa o MESMO dataset do Viagens vs Blitz (respeita o agrupamento da página).
+function GraficoAderenciaBlitz({ data, filtros }) {
+  const linha = data.map(d => ({
+    day:     d.day,
+    viagens: d.viagens ?? 0,
+    blitz:   d.blitz   ?? 0,
+    pct:     d.viagens ? Math.round((d.blitz ?? 0) / d.viagens * 100) : null,
+  }))
+  const totViagens = data.reduce((s, d) => s + (d.viagens ?? 0), 0)
+  const totBlitz   = data.reduce((s, d) => s + (d.blitz   ?? 0), 0)
+  const media      = totViagens ? Math.round(totBlitz / totViagens * 100) : null
+  const semDados   = !linha.some(d => d.pct != null)
+
+  return (
+    <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-4">
+      <div className="flex items-center justify-between gap-3 mb-4">
+        <h2 className="text-cobeb-text font-semibold text-sm">
+          % de Aderência à Blitz de Puxada — Blitz ÷ Viagens do dia
+        </h2>
+        {media != null && (
+          <span className="shrink-0 text-xs font-semibold text-violet-700 bg-violet-50 border border-violet-200 rounded-lg px-2.5 py-1">
+            Média: {media}%
+          </span>
+        )}
+      </div>
+      <FiltrosTags filtros={filtros} />
+
+      {semDados ? (
+        <div className="flex items-center justify-center h-52 text-slate-400 text-sm">
+          Sem dados para o período
+        </div>
+      ) : (
+        <ResponsiveContainer width="100%" height={280}>
+          <LineChart data={linha} margin={{ top: 20, right: 12, left: 4, bottom: 32 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#BFDBFE" vertical={false} />
+            <XAxis
+              dataKey="day"
+              tick={{ fontSize: 10, fill: '#94A3B8' }}
+              tickLine={false}
+              axisLine={{ stroke: '#BFDBFE' }}
+              angle={-35}
+              textAnchor="end"
+              interval={0}
+            />
+            <YAxis
+              domain={[0, 100]}
+              tickFormatter={v => `${v}%`}
+              tick={{ fontSize: 10, fill: '#94A3B8' }}
+              tickLine={false}
+              axisLine={false}
+              width={40}
+            />
+            <Tooltip content={<AderenciaBlitzTooltip />} />
+            {media != null && (
+              <ReferenceLine
+                y={media}
+                stroke="#003DA5"
+                strokeDasharray="5 3"
+                strokeWidth={1.5}
+                label={{ value: `⌀ ${media}%`, position: 'insideTopRight', fontSize: 10, fill: '#003DA5', fontWeight: 600 }}
+              />
+            )}
+            <Line
+              type="monotone"
+              dataKey="pct"
+              stroke="#7C3AED"
+              strokeWidth={2}
+              dot={{ r: 4, fill: '#7C3AED', strokeWidth: 0 }}
+              activeDot={{ r: 6 }}
+              connectNulls
+            >
+              <LabelList dataKey="pct" content={renderPctAderLabel} />
+            </Line>
+          </LineChart>
+        </ResponsiveContainer>
+      )}
+    </div>
+  )
+}
+
+function ParetoBlitzTooltip({ active, payload }) {
+  if (!active || !payload?.length) return null
+  const p = payload[0].payload
+  return (
+    <div style={{
+      background: '#fff', border: '1px solid #BFDBFE',
+      borderRadius: 12, padding: '10px 14px', fontSize: 12, boxShadow: '0 4px 12px rgba(0,0,0,.08)',
+    }}>
+      <p style={{ fontWeight: 600, color: '#1E3A6E', marginBottom: 4 }}>{p.motivo}</p>
+      <p style={{ color: '#7C3AED', fontWeight: 700 }}>{fmtPct1(p.pct)} dos apontamentos</p>
+      <p style={{ color: '#94A3B8', marginTop: 2 }}>{p.qtd} apontamento{p.qtd !== 1 ? 's' : ''} · acumulado {p.acumulado}%</p>
+    </div>
+  )
+}
+
+// Pareto: barras = % de cada motivo (maior → menor) + linha de % acumulado.
+// Clicar numa barra seleciona o motivo e abre o drill de placas abaixo.
+function GraficoParetoBlitz({ data, filtros, motivoSel, onMotivoClick }) {
+  const semDados = !data.length
+
+  return (
+    <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-4">
+      <h2 className="text-cobeb-text font-semibold text-sm mb-1">
+        Pareto — Maiores Motivos de Apontamento de Blitz
+      </h2>
+      <p className="text-slate-400 text-xs mb-3">% de cada motivo sobre o total de apontamentos (com anomalia) + acumulado. Toque numa barra para ver as placas do motivo.</p>
+      <FiltrosTags filtros={filtros} />
+
+      {semDados ? (
+        <div className="flex items-center justify-center h-52 text-slate-400 text-sm">
+          Sem apontamentos de blitz no período
+        </div>
+      ) : (
+        <ResponsiveContainer width="100%" height={340}>
+          <ComposedChart data={data} margin={{ top: 20, right: 40, left: 4, bottom: 84 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#BFDBFE" vertical={false} />
+            <XAxis
+              dataKey="motivo"
+              tick={{ fontSize: 10, fill: '#94A3B8' }}
+              tickLine={false}
+              axisLine={{ stroke: '#BFDBFE' }}
+              angle={-35}
+              textAnchor="end"
+              interval={0}
+              height={84}
+            />
+            <YAxis
+              yAxisId="left"
+              tickFormatter={v => `${v}%`}
+              tick={{ fontSize: 10, fill: '#94A3B8' }}
+              tickLine={false}
+              axisLine={false}
+              width={40}
+            />
+            <YAxis
+              yAxisId="right"
+              orientation="right"
+              domain={[0, 100]}
+              tickFormatter={v => `${v}%`}
+              tick={{ fontSize: 10, fill: '#94A3B8' }}
+              tickLine={false}
+              axisLine={false}
+              width={40}
+            />
+            <Tooltip content={<ParetoBlitzTooltip />} cursor={{ fill: '#F5F3FF' }} />
+            <Bar yAxisId="left" dataKey="pct" name="% dos apontamentos" radius={[4, 4, 0, 0]} maxBarSize={48}
+              cursor="pointer" onClick={p => onMotivoClick?.(p)}>
+              {data.map((d, i) => (
+                <Cell key={i} fill={!motivoSel || d.id === motivoSel ? '#7C3AED' : '#DDD6FE'} />
+              ))}
+              <LabelList dataKey="pct" position="top" formatter={v => fmtPct1(v)} style={{ fontSize: 9, fill: '#5B21B6', fontWeight: 600 }} />
+            </Bar>
+            <Line yAxisId="right" type="monotone" dataKey="acumulado" name="Acumulado" stroke="#003DA5" strokeWidth={2} dot={{ r: 3, fill: '#003DA5', strokeWidth: 0 }}>
+              <LabelList dataKey="acumulado" position="top" formatter={v => `${v}%`} style={{ fontSize: 9, fill: '#003DA5', fontWeight: 600 }} />
+            </Line>
+          </ComposedChart>
+        </ResponsiveContainer>
+      )}
+    </div>
+  )
+}
+
+function BlitzPlacaTooltip({ active, payload }) {
+  if (!active || !payload?.length) return null
+  const p = payload[0].payload
+  return (
+    <div style={{
+      background: '#fff', border: '1px solid #BFDBFE',
+      borderRadius: 12, padding: '10px 14px', fontSize: 12, boxShadow: '0 4px 12px rgba(0,0,0,.08)',
+    }}>
+      <p style={{ fontWeight: 600, color: '#1E3A6E', marginBottom: 4 }}>{p.placa}</p>
+      <p style={{ color: '#7C3AED', fontWeight: 700 }}>{fmtPct1(p.pct)} dos apontamentos</p>
+      <p style={{ color: '#94A3B8', marginTop: 2 }}>{p.qtd} apontamento{p.qtd !== 1 ? 's' : ''} · acumulado {p.acumulado}%</p>
+    </div>
+  )
+}
+
+// Drill do Pareto (horizontal): placas em barras de % (maior → menor) + linha de
+// % acumulado. Segue os mesmos filtros da página.
+function GraficoBlitzPlacas({ data, filtros }) {
+  const { placas, motivoLabel, total } = data
+  const semPlacas = placas.length === 0
+
+  return (
+    <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-4">
+      <h2 className="text-cobeb-text font-semibold text-sm mb-1">
+        Pareto de Placas por Motivo de Blitz — {motivoLabel ?? 'Todos os motivos'}
+      </h2>
+      <p className="text-slate-400 text-xs mb-3">
+        {motivoLabel
+          ? `% de impacto de cada placa sobre o motivo (${total} apontamento${total !== 1 ? 's' : ''}) + acumulado. Toque na barra do motivo no Pareto para voltar a todos.`
+          : `% de impacto de cada placa sobre o total de apontamentos (${total} no período) + acumulado. Toque num motivo do Pareto para filtrar.`}
+      </p>
+      <FiltrosTags filtros={filtros} />
+
+      {semPlacas ? (
+        <div className="flex items-center justify-center h-52 text-slate-400 text-sm">
+          {motivoLabel ? 'Sem placas para este motivo no período' : 'Sem apontamentos de blitz no período'}
+        </div>
+      ) : (
+        <ResponsiveContainer width="100%" height={340}>
+          <ComposedChart data={placas} margin={{ top: 20, right: 40, left: 4, bottom: 84 }}>
+            <CartesianGrid strokeDasharray="3 3" stroke="#BFDBFE" vertical={false} />
+            <XAxis
+              dataKey="placa"
+              tick={{ fontSize: 10, fill: '#94A3B8' }}
+              tickLine={false}
+              axisLine={{ stroke: '#BFDBFE' }}
+              angle={-35}
+              textAnchor="end"
+              interval={0}
+              height={84}
+            />
+            <YAxis
+              yAxisId="left"
+              tickFormatter={v => `${v}%`}
+              tick={{ fontSize: 10, fill: '#94A3B8' }}
+              tickLine={false}
+              axisLine={false}
+              width={40}
+            />
+            <YAxis
+              yAxisId="right"
+              orientation="right"
+              domain={[0, 100]}
+              tickFormatter={v => `${v}%`}
+              tick={{ fontSize: 10, fill: '#94A3B8' }}
+              tickLine={false}
+              axisLine={false}
+              width={40}
+            />
+            <Tooltip content={<BlitzPlacaTooltip />} cursor={{ fill: '#F5F3FF' }} />
+            <Bar yAxisId="left" dataKey="pct" radius={[4, 4, 0, 0]} maxBarSize={48}>
+              {placas.map((p, i) => <Cell key={i} fill={p.cor} />)}
+              <LabelList dataKey="pct" position="top" formatter={v => fmtPct1(v)} style={{ fontSize: 9, fill: '#5B21B6', fontWeight: 600 }} />
+            </Bar>
+            <Line yAxisId="right" type="monotone" dataKey="acumulado" name="Acumulado" stroke="#003DA5" strokeWidth={2} dot={{ r: 3, fill: '#003DA5', strokeWidth: 0 }}>
+              <LabelList dataKey="acumulado" position="top" formatter={v => `${v}%`} style={{ fontSize: 9, fill: '#003DA5', fontWeight: 600 }} />
+            </Line>
+          </ComposedChart>
+        </ResponsiveContainer>
+      )}
+    </div>
+  )
+}
+
 // ── Estilos ───────────────────────────────────────────────────────────────────
 
 const selCls   = 'bg-white border border-cobeb-border rounded-xl px-3 py-2 text-cobeb-text text-xs focus:outline-none focus:border-cobeb-blue appearance-none cursor-pointer w-full'
@@ -2607,11 +2882,14 @@ export default function Dashboard({ mode = 'armazem' }) {
   const [realizadoViagens,    setRealizadoViagens]    = useState([])
   const [rawPeds,             setRawPeds]             = useState([])
   const [tarefasBlitz,        setTarefasBlitz]        = useState([])
+  const [blitzApontamentos,   setBlitzApontamentos]   = useState([])   // { tarefa_id, motivo_id } p/ o Pareto de motivos
+  const [motivosBlitz,        setMotivosBlitz]        = useState([])   // { id, descricao } — rótulos dos motivos de blitz
   const [precosMap,           setPrecosMap]           = useState({ Pratic: {}, Cheia: {} })
   const [catMap,              setCatMap]              = useState({})
   const [furoJustMap,         setFuroJustMap]         = useState({})   // pedido_id (furo) -> { motivo_id, cavalo_id }
   const [motivosFuro,         setMotivosFuro]         = useState([])   // { id, descricao, responsabilidade }
   const [furoMotivoSel,       setFuroMotivoSel]       = useState('')   // filtro local do gráfico de placas (motivo)
+  const [blitzMotivoSel,      setBlitzMotivoSel]      = useState(null) // motivo clicado no Pareto -> drill de placas
 
   // opções dos filtros
   const [optUnidades,  setOptUnidades]  = useState([])
@@ -2634,7 +2912,7 @@ export default function Dashboard({ mode = 'armazem' }) {
   // opções dos selects — carregadas uma vez
   useEffect(() => {
     async function loadOpts() {
-      const [{ data: u }, { data: f }, { data: c }, { data: turnData }, { data: todoCav }, { data: todoCar }, { data: precosData }, { data: motData }] = await Promise.all([
+      const [{ data: u }, { data: f }, { data: c }, { data: turnData }, { data: todoCav }, { data: todoCar }, { data: precosData }, { data: motData }, { data: motBlitzData }] = await Promise.all([
         supabase.from('unidades').select('id, nome').eq('tipo', 'revenda').eq('ativo', true).order('nome'),
         supabase.from('unidades').select('id, nome, codigo_ambev').eq('tipo', 'fabrica').eq('ativo', true).order('nome'),
         supabase.from('cavalos').select('id, placa, tipo').eq('ativo', true).order('placa'),
@@ -2644,6 +2922,8 @@ export default function Dashboard({ mode = 'armazem' }) {
         supabase.from('precos_fabrica').select('codigo, tabela, preco_total, data_vigencia, data_fim_vigencia').not('data_vigencia', 'is', null).order('data_vigencia', { ascending: false }).limit(100000),
         // Motivos de furo — TODOS (inclusive inativos) p/ mapear responsabilidade de justificativas antigas
         supabase.from('motivos_furo').select('id, descricao, responsabilidade'),
+        // Motivos de blitz — rótulos do Pareto de apontamentos
+        supabase.from('motivos_blitz').select('id, descricao'),
       ])
       if (u) setOptUnidades(u)
       if (f) setOptFabricas(f)
@@ -2651,6 +2931,7 @@ export default function Dashboard({ mode = 'armazem' }) {
       if (todoCav) setTodoCavalos(todoCav)
       if (todoCar) setTodaCarretas(todoCar)
       if (motData) setMotivosFuro(motData)
+      if (motBlitzData) setMotivosBlitz(motBlitzData)
       if (turnData) {
         const tMap = {}
         turnData.forEach(t => {
@@ -2746,7 +3027,7 @@ export default function Dashboard({ mode = 'armazem' }) {
   async function carregar() {
     setLoading(true)
 
-    const [{ data: vData }, { data: rawPedsData }, { data: realizadoRaw }, { data: tarefasData }] = await Promise.all([
+    const [{ data: vData }, { data: rawPedsData }, { data: realizadoRaw }, { data: tarefasData }, { data: apontData }] = await Promise.all([
       supabase
         .from('viagens')
         .select(`
@@ -2786,6 +3067,15 @@ export default function Dashboard({ mode = 'armazem' }) {
         .not('viagem_id', 'is', null)
         .gte('created_at', dataInicio + 'T00:00:00')
         .lte('created_at', dataFim + 'T23:59:59'),
+      // Apontamentos de blitz COM anomalia no período — fonte do Pareto de motivos
+      supabase
+        .from('blitz_apontamentos')
+        .select('tarefa_id, motivo_id, created_at')
+        .eq('sem_anomalia', false)
+        .not('motivo_id', 'is', null)
+        .gte('created_at', dataInicio + 'T00:00:00')
+        .lte('created_at', dataFim + 'T23:59:59')
+        .limit(100000),
     ])
 
     const ppdMap = {}
@@ -2812,6 +3102,7 @@ export default function Dashboard({ mode = 'armazem' }) {
     setFuroJustMap(jMap)
     setRealizadoViagens(realizadoRaw ?? [])
     setTarefasBlitz(tarefasData ?? [])
+    setBlitzApontamentos(apontData ?? [])
 
     // catálogo carregado sob demanda: só os SKUs do período atual
     const uniqueSkus = [...new Set((rawPedsData ?? []).map(p => p.cod_produto).filter(Boolean))]
@@ -2981,6 +3272,67 @@ export default function Dashboard({ mode = 'armazem' }) {
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([day, counts]) => ({ day, ...counts }))
   }, [rows, tarefasBlitz, filtroAgrupamento])
+
+  // Pareto dos motivos de apontamento de blitz: conta os apontamentos (com
+  // anomalia) por motivo, do maior para o menor em % do total, + % acumulado.
+  // Usa a mesma base filtrada do Viagens vs Blitz (tarefas das viagens do período/unidade).
+  const dadosParetoBlitz = useMemo(() => {
+    const rowIds = new Set(rows.map(v => v.id))
+    const tfIds  = new Set(tarefasBlitz.filter(t => t.viagem_id && rowIds.has(t.viagem_id)).map(t => t.id))
+    const label  = Object.fromEntries(motivosBlitz.map(m => [m.id, m.descricao]))
+    const cont = {}
+    for (const a of blitzApontamentos) {
+      if (!a.motivo_id || !tfIds.has(a.tarefa_id)) continue
+      cont[a.motivo_id] = (cont[a.motivo_id] ?? 0) + 1
+    }
+    const total = Object.values(cont).reduce((s, n) => s + n, 0)
+    if (!total) return []
+    let acc = 0
+    return Object.entries(cont)
+      .map(([id, qtd]) => ({ id, motivo: label[id] ?? 'Sem motivo', qtd, pct: qtd / total * 100 }))
+      .sort((a, b) => b.qtd - a.qtd)
+      .map(d => { acc += d.pct; return { ...d, acumulado: Math.round(acc) } })
+  }, [rows, tarefasBlitz, blitzApontamentos, motivosBlitz])
+
+  // Drill do Pareto: ao clicar num motivo, mostra as placas que o apontaram e o
+  // % de impacto de cada uma SOBRE AQUELE MOTIVO (apontamentos da placa ÷ total
+  // de apontamentos do motivo). Sem motivo selecionado, acumula TODOS os motivos
+  // (apontamentos da placa ÷ total geral). Mesma base filtrada do Pareto (tarefas
+  // das viagens do período/unidade). Placa vem da viagem da tarefa do apontamento.
+  const dadosBlitzPlacas = useMemo(() => {
+    const label = Object.fromEntries(motivosBlitz.map(m => [m.id, m.descricao]))
+
+    const rowIds      = new Set(rows.map(v => v.id))
+    const placaViagem = {}
+    rows.forEach(v => { if (v.cavalo?.placa) placaViagem[v.id] = v.cavalo.placa })
+    const placaTarefa = {}
+    tarefasBlitz.forEach(t => {
+      if (t.viagem_id && rowIds.has(t.viagem_id)) placaTarefa[t.id] = placaViagem[t.viagem_id] ?? 'Sem placa'
+    })
+
+    const cont = {}
+    let total = 0
+    for (const a of blitzApontamentos) {
+      if (blitzMotivoSel && a.motivo_id !== blitzMotivoSel) continue
+      if (!(a.tarefa_id in placaTarefa)) continue
+      const placa = placaTarefa[a.tarefa_id]
+      cont[placa] = (cont[placa] ?? 0) + 1
+      total++
+    }
+
+    let acc = 0
+    const placas = Object.entries(cont)
+      .map(([placa, qtd]) => ({
+        placa, qtd,
+        pct: total ? qtd / total * 100 : 0,
+        cor: placa === 'Sem placa' ? '#94A3B8' : '#7C3AED',
+      }))
+      .sort((a, b) => b.qtd - a.qtd)
+      .map(d => { acc += d.pct; return { ...d, acumulado: Math.round(acc) } })
+
+    const motivoLabel = blitzMotivoSel ? (label[blitzMotivoSel] ?? 'Sem motivo') : null
+    return { placas, motivoLabel, total }
+  }, [rows, tarefasBlitz, blitzApontamentos, blitzMotivoSel, motivosBlitz])
 
   const dadosOciosidade = useMemo(() => {
     // Placas que passaram em todos os filtros ativos (inclusive unidade)
@@ -3206,6 +3558,18 @@ export default function Dashboard({ mode = 'armazem' }) {
   const temFiltro   = filtroUnidade || filtroFrota || filtroFabrica || filtroCavalo || filtroTurno || filtroEntradaManual
   const datesLocked = filtroAgrupamento !== 'dia'
   const [filtrosVisiveis, setFiltrosVisiveis] = useState(true)
+  // sub-guia ativa vem da URL (?sub=), setada pelo menu lateral; sem ela, a primeira
+  const [searchParams] = useSearchParams()
+  const subAba = searchParams.get('sub') || SUBABAS[mode]?.[0]?.id || null
+
+  // Sub-guias dinâmicas: uma por KPI cadastrado (só no Dashboard Puxada).
+  const kpiTabs  = useKpiTabs()
+  const isKpiTab = mode === 'puxada' && !!subAba?.startsWith(KPI_TAB_PREFIX)
+  const kpiAtual = isKpiTab ? kpiTabs.find(t => t.id === subAba) : null
+  // KPIs "Cancelamento" e "Furo de Puxada": não são guia própria — os gráficos
+  // entram no fim da aba Furo (Cancelamento primeiro, Furo de Puxada abaixo).
+  const kpiCancel = kpiTabs.find(t => ehCancelamento(t.label))
+  const kpiFuro   = kpiTabs.find(t => ehFuro(t.label))
 
   function resetFiltros() {
     setFiltroUnidade(''); setFiltroFrota(''); setFiltroFabrica(''); setFiltroCavalo(''); setFiltroTurno('')
@@ -3214,12 +3578,16 @@ export default function Dashboard({ mode = 'armazem' }) {
 
   const lbl = LABEL_AGRUP[filtroAgrupamento]
 
+  // Filtros da página não se aplicam à sub-guia Estoque (o GraficosAgenteMarcacao
+  // tem filtros próprios) nem ao modo Comercial — ocultamos neles para não confundir.
+  const semFiltrosPagina = mode === 'comercial' || (mode === 'puxada' && subAba === 'estoque') || isKpiTab
+
   return (
     <DashboardLayout>
       <div className="px-4 pt-5 pb-8 space-y-5">
 
         {/* ── Filtros ──────────────────────────────────────────────────────── */}
-        {mode !== 'comercial' && <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm overflow-hidden">
+        {!semFiltrosPagina && <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm overflow-hidden">
           {/* Cabeçalho do card — sempre visível */}
           <button
             onClick={() => setFiltrosVisiveis(v => !v)}
@@ -3334,7 +3702,7 @@ export default function Dashboard({ mode = 'armazem' }) {
         </div>}
 
         {/* ── Contagem ─────────────────────────────────────────────────────── */}
-        {mode !== 'comercial' && (
+        {!semFiltrosPagina && (
           <p className="text-slate-400 text-xs">
             {loading
               ? 'Carregando...'
@@ -3345,13 +3713,15 @@ export default function Dashboard({ mode = 'armazem' }) {
         )}
 
         {/* ── Gráficos ─────────────────────────────────────────────────────── */}
-        {loading ? (
+        {isKpiTab ? (
+          <PaginaKpi kpiId={subAba.slice(KPI_TAB_PREFIX.length)} nome={kpiAtual?.label} />
+        ) : loading ? (
           <div className="flex justify-center py-20">
             <div className="w-6 h-6 border-2 border-cobeb-blue border-t-transparent rounded-full animate-spin" />
           </div>
         ) : (
           <div className="space-y-5">
-            {mode === 'armazem' && (
+            {mode === 'armazem' && subAba === 'tempos' && (
               <>
                 <GraficoMetrica
                   title={`TMV ${lbl} — Saída Revenda → Saída Portaria`}
@@ -3378,12 +3748,28 @@ export default function Dashboard({ mode = 'armazem' }) {
                   filtros={descFiltros}
                 />
                 <GraficoHistograma data={dadosHistograma} filtros={descFiltros} />
-                <GraficoViagemVsBlitz data={dadosViagemVsBlitz} filtros={descFiltros} />
               </>
             )}
-            {mode === 'puxada' && (
+            {mode === 'armazem' && subAba === 'blitz' && (
+              <>
+                <GraficoViagemVsBlitz data={dadosViagemVsBlitz} filtros={descFiltros} />
+                <GraficoAderenciaBlitz data={dadosViagemVsBlitz} filtros={descFiltros} />
+                <GraficoParetoBlitz
+                  data={dadosParetoBlitz}
+                  filtros={descFiltros}
+                  motivoSel={blitzMotivoSel}
+                  onMotivoClick={p => setBlitzMotivoSel(prev => (prev === p?.id ? null : p?.id))}
+                />
+                <GraficoBlitzPlacas data={dadosBlitzPlacas} filtros={descFiltros} />
+              </>
+            )}
+            {mode === 'puxada' && subAba === 'estoque' && (
               <>
                 <GraficosAgenteMarcacao />
+              </>
+            )}
+            {mode === 'puxada' && subAba === 'furo' && (
+              <>
                 <GraficoFuroPct data={dadosFuroPct} filtros={descFiltrosFuro} lbl={lbl} />
                 <GraficoFuroMotivosResp
                   motivos={dadosFuroDetalhe.motivos}
@@ -3400,7 +3786,16 @@ export default function Dashboard({ mode = 'armazem' }) {
                   onMotivoChange={setFuroMotivoSel}
                   filtros={descFiltrosFuro}
                 />
-                <GraficoOciosidade data={dadosOciosidade} filtros={descFiltros} />
+                {kpiCancel && (
+                  <PaginaKpi kpiId={kpiCancel.id.slice(KPI_TAB_PREFIX.length)} nome={kpiCancel.label} />
+                )}
+                {kpiFuro && (
+                  <PaginaKpi kpiId={kpiFuro.id.slice(KPI_TAB_PREFIX.length)} nome={kpiFuro.label} />
+                )}
+              </>
+            )}
+            {mode === 'puxada' && subAba === 'planejamento' && (
+              <>
                 <GraficoPlanejaVsReal
                   rows={rowsPVR}
                   agrupamento={filtroAgrupamento}
@@ -3423,6 +3818,11 @@ export default function Dashboard({ mode = 'armazem' }) {
                   precosMap={precosMap}
                   optUnidades={optUnidades}
                 />
+              </>
+            )}
+            {mode === 'puxada' && subAba === 'frota' && (
+              <>
+                <GraficoOciosidade data={dadosOciosidade} filtros={descFiltros} />
                 <GraficoStatusFrota
                   todoCavalos={todoCavalos}
                   todaCarretas={todaCarretas}

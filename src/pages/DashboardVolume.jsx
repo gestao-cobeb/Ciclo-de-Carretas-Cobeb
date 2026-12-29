@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useMemo } from 'react'
 import { ChevronLeft, ChevronRight, ChevronDown, AlertTriangle, TrendingUp, TrendingDown, Truck } from 'lucide-react'
 import DashboardLayout from '../components/DashboardLayout'
 import { supabase } from '../lib/supabase'
+import { fetchInChunks } from '../lib/dbChunk'
 
 // ── Segmentos folha (onde o HL cai depois da classificação) ───────────────────
 const SEGMENTOS_FOLHA = [
@@ -750,11 +751,33 @@ export default function DashboardVolume() {
       Object.keys(grpPlt).forEach(g => { if (grpPlt[g] > 0) perSeg[g] = grpHL[g] / grpPlt[g] })
       setHlPerPalletSeg(perSeg)
 
-      pedsRealRef.current = pedsAll.filter(p => p.viagem_id != null || p.status === 'realizado')
+      // Status das viagens vinculadas — o acumulado conta só viagem CONCLUÍDA
+      // (igual ao acompanhamento da companhia). Buscado em lotes: centenas de
+      // UUIDs numa só URL estouram ~24KB → HTTP 400 engolido pelo supabase-js.
+      const vIds = [...new Set(pedsAll.map(p => p.viagem_id).filter(Boolean))]
+      const viagemStatus = {}
+      if (vIds.length) {
+        const vs = await fetchInChunks(vIds, chunk =>
+          supabase.from('viagens').select('id, status').in('id', chunk))
+        vs.forEach(v => { viagemStatus[v.id] = v.status })
+      }
+
+      // Acumulado do mês / D-1 conta o volume efetivamente ENTREGUE:
+      //   - viagem CONCLUÍDA (fluxo normal do motorista), e
+      //   - 'realizado' = vínculo MANUAL do admin na guia Pedidos ("Vincular como
+      //     realizado"): a viagem foi feita de verdade, só não ficou registrada
+      //     como viagem no sistema. É volume real e deve entrar no Real.
+      // Exclui, de propósito: 'aguardando_conferencia' (chegou mas não conferido),
+      // cancelado/furo e o cancelado-com-viagem da substituição (sql/060, que
+      // mantém viagem_id no original — contaria volume dobrado).
+      pedsRealRef.current = pedsAll.filter(p =>
+        p.status !== 'cancelado' && p.status !== 'furo' &&
+        ((p.viagem_id != null && viagemStatus[p.viagem_id] === 'concluida')
+          || p.status === 'realizado'))
       // D0 ("marcado no dia") considera TODO o volume puxado hoje, vinculado ou
-      // não — a viagem ainda será feita. Só exclui cancelado. O acumulado do mês
-      // e o D-1 continuam só com vinculado/realizado (pedsRealRef).
-      pedsAllRef.current  = pedsAll.filter(p => p.status !== 'cancelado')
+      // não — a viagem ainda será feita. Exclui cancelado e furo (furo não vira
+      // volume). O acumulado do mês e o D-1 só contam vinculado/realizado.
+      pedsAllRef.current  = pedsAll.filter(p => p.status !== 'cancelado' && p.status !== 'furo')
       catMapRef.current   = catMap
       computeHl(filtroUnidade)
       setLoading(false)

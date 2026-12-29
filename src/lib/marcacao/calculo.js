@@ -27,7 +27,9 @@
  *   stockout:     [{ sku, categoria }]                                       (pe_stockout)
  */
 
-export const LEAD_TIME_DIAS = 2
+// D+3: decisão do Lucas (diagnóstico da puxada, 14/12/2026). A cor da cobertura na
+// tela de Marcação (corDias) usa esta mesma constante como folga.
+export const LEAD_TIME_DIAS = 3
 
 // ─── utils ────────────────────────────────────────────────────────────────────
 const r1 = (n) => Math.round(n * 10) / 10
@@ -119,7 +121,7 @@ function solComerciaisHl(solPorUS, unidade, sku, hpp) {
 function marcacaoD01(d0d1, unidade, sku, hpp, fatorHecto, hoje) {
   const h = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate())
   const amanha = new Date(h); amanha.setDate(h.getDate() + 1)
-  let pal = 0, hl = 0, caixas = 0, d0cx = 0, d1cx = 0
+  let pal = 0, hl = 0, caixas = 0, d0cx = 0, d1cx = 0, d0pal = 0, d1pal = 0
   for (const r of d0d1 ?? []) {
     if (r.unidade_id !== unidade || String(r.sku) !== String(sku)) continue
     const dm = toDate(r.data_marcacao)
@@ -131,12 +133,12 @@ function marcacaoD01(d0d1, unidade, sku, hpp, fatorHecto, hoje) {
       const cx = num(r.qtd_caixas)
       pal += p
       caixas += cx
-      if (ehD0) d0cx += cx; else d1cx += cx
+      if (ehD0) { d0cx += cx; d0pal += p } else { d1cx += cx; d1pal += p }
       if (cx > 0 && fatorHecto > 0) hl += cx * fatorHecto
       else if (hpp > 0) hl += p * hpp
     }
   }
-  return { paletes: pal, hl, caixas, d0_caixas: d0cx, d1_caixas: d1cx }
+  return { paletes: pal, hl, caixas, d0_caixas: d0cx, d1_caixas: d1cx, d0_paletes: d0pal, d1_paletes: d1pal }
 }
 
 /** Converte HL → caixas via fator_hecto (HL por caixa). null se indeterminável. */
@@ -193,15 +195,17 @@ export function sugerirPuxadaDiaria(dados, opts = {}) {
     const hpp = hlPorPalete(pol, cad)
     const fatorHecto = num(cad?.fator_hecto)
 
-    // Base de venda da conta = VENDA PONDERADA (3 meses), convertida para HL.
-    // Regra: ponderada < 2 cx/dia é volume baixo/ruidoso → usa a venda do Painel.
-    // Ponderada zero/ausente ou sem fator_hecto → também cai para o Painel.
+    // Base de venda da conta = VENDA DO PAINEL (venda/dia do portal da Cobeb, já
+    // em HL). Decisão do Lucas (16/12/2026): dias e sugestão usam a venda/dia (cx)
+    // do Painel, não mais a ponderada dos 3 meses. EXCEÇÃO (16/12/2026): quando o
+    // Painel está ZERADO (SKU sem venda no portal), cai para a venda ponderada —
+    // só nesse caso — para não tratar o SKU como sem giro. A ponderada segue
+    // também como coluna de referência e no indicador de tendência.
     const vendaPainelHl = num(est.venda_hl_dia)
     const vendaPondCx = vpUS.get(k(unidade, sku))?.venda_ponderada_dia ?? null
-    const usaPonderada = vendaPondCx != null && vendaPondCx >= 2 && fatorHecto > 0
-    const vendaPondHl = usaPonderada ? vendaPondCx * fatorHecto : 0
-    let vendaDia = vendaPondHl > 0 ? vendaPondHl : vendaPainelHl
-    let baseVenda = vendaPondHl > 0 ? 'ponderada' : 'painel'
+    const vendaPondHl = (vendaPondCx != null && vendaPondCx > 0 && fatorHecto > 0) ? vendaPondCx * fatorHecto : 0
+    let vendaDia = vendaPainelHl > 0 ? vendaPainelHl : vendaPondHl
+    let baseVenda = vendaPainelHl > 0 ? 'painel' : vendaPondHl > 0 ? 'ponderada' : 'painel'
     let produtoNovo = false
     let estimativaInfo = null
     if (vendaDia <= 0) {
@@ -235,7 +239,7 @@ export function sugerirPuxadaDiaria(dados, opts = {}) {
         venda_pond_cx: vendaPondCx == null ? null : r1(vendaPondCx),
         venda_tendencia: null, venda_delta_pct: null,
         estoque_hl: estoqueBrutoHl, estoque_cx: estCxSH,
-        d0_caixas: 0, d1_caixas: 0, d01_caixas: 0, saldo_efetivo_cx: estCxSH,
+        d0_caixas: 0, d1_caixas: 0, d0_paletes: 0, d1_paletes: 0, d01_caixas: 0, saldo_efetivo_cx: estCxSH,
         hl_por_palete: hpp, produto_novo: false, estimativa_info: null, marcacao_d01_paletes: 0,
         tem_demanda: temDemanda, demanda_mes: demandaMes,
       })
@@ -264,7 +268,7 @@ export function sugerirPuxadaDiaria(dados, opts = {}) {
         venda_pond_cx: vendaPondCx == null ? null : r1(vendaPondCx),
         venda_tendencia: null, venda_delta_pct: null,
         estoque_hl: estoqueBrutoHl, estoque_cx: estCxSP,
-        d0_caixas: 0, d1_caixas: 0, d01_caixas: 0, saldo_efetivo_cx: estCxSP,
+        d0_caixas: 0, d1_caixas: 0, d0_paletes: 0, d1_paletes: 0, d01_caixas: 0, saldo_efetivo_cx: estCxSP,
         hl_por_palete: hpp, produto_novo: false, estimativa_info: null, marcacao_d01_paletes: 0,
         tem_demanda: temDemanda, demanda_mes: demandaMes,
       })
@@ -362,6 +366,7 @@ export function sugerirPuxadaDiaria(dados, opts = {}) {
       max_pl: hpp > 0 && vendaDia > 0 ? r1((maxDias * vendaDia) / hpp) : null,
       obj_pl: hpp > 0 && vendaDia > 0 ? r1((objDias * vendaDia) / hpp) : null,
       d0_caixas: r1(d01.d0_caixas), d1_caixas: r1(d01.d1_caixas),
+      d0_paletes: r1(d01.d0_paletes), d1_paletes: r1(d01.d1_paletes),
       d01_caixas: r1(d01Cx), saldo_efetivo_cx: saldoEfetivoCx,
       hl_por_palete: hpp, produto_novo: produtoNovo, estimativa_info: estimativaInfo,
       marcacao_d01_paletes: r1(d01.paletes),
@@ -419,11 +424,11 @@ export function validarMarcacao(marcacoes, dados, shelfSkus = new Set(), opts = 
     const hpp = hlPorPalete(pol, cad)
     const fatorHecto = num(cad?.fator_hecto)
 
-    // Mesma base da sugestão: ponderada (≥2cx) senão Painel.
+    // Mesma base da sugestão: venda do Painel; Painel zerado → ponderada (3 meses).
     const vendaPainelHl = num(est?.venda_hl_dia)
     const vendaPondCx = vpUS.get(k(unidade, sku))?.venda_ponderada_dia ?? null
-    const vendaPondHl = (vendaPondCx != null && vendaPondCx >= 2 && fatorHecto > 0) ? vendaPondCx * fatorHecto : 0
-    const vendaDia = vendaPondHl > 0 ? vendaPondHl : vendaPainelHl
+    const vendaPondHl = (vendaPondCx != null && vendaPondCx > 0 && fatorHecto > 0) ? vendaPondCx * fatorHecto : 0
+    const vendaDia = vendaPainelHl > 0 ? vendaPainelHl : vendaPondHl
     const estoqueBrutoHl = num(est?.estoque_hl)
     const solHl = solComerciaisHl(solUS, unidade, sku, hpp)
     const estoqueDispHl = Math.max(0, estoqueBrutoHl - solHl)

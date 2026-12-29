@@ -2,12 +2,43 @@ import { useState, useEffect, useMemo, useCallback } from 'react'
 import {
   BarChart, Bar, ComposedChart, Scatter, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell, LabelList, CartesianGrid, Legend,
 } from 'recharts'
-import { PackageSearch, AlertCircle, RefreshCw } from 'lucide-react'
+import { PackageSearch, AlertCircle, RefreshCw, Download } from 'lucide-react'
+import * as XLSX from 'xlsx'
 import { supabase } from '../lib/supabase'
 import { carregarDadosMarcacao } from '../lib/marcacao/loader'
 import { sugerirPuxadaDiaria } from '../lib/marcacao/calculo'
 
 const fmt = (n) => Number(n ?? 0).toLocaleString('pt-BR', { maximumFractionDigits: 1 })
+
+// Nome canônico da fábrica, igual ao Agente de Marcação — casa o nome da fábrica
+// da sugestão com o `fabrica_nome` do marc_estoque_fabrica (Painel de Estoque CIA).
+function canonFab(s) {
+  const u = String(s ?? '').toUpperCase()
+    .replace(/[ÂÁÀÃÄ]/g, 'A').replace(/[ÉÊÈË]/g, 'E').replace(/[ÍÎÌÏ]/g, 'I')
+    .replace(/[ÓÔÒÕÖ]/g, 'O').replace(/[ÚÛÙÜ]/g, 'U').replace(/Ç/g, 'C')
+    .replace(/\s+/g, ' ').trim()
+  if (!u) return ''
+  if (u.includes('NOVA MINAS')) return 'NOVA_MINAS'
+  if (u.includes('MINAS')) return 'MINAS'
+  if (u.includes('SETE LAGOAS') || u === 'CDR') return 'SETE_LAGOAS'
+  if (u.includes('UBERLAND')) return 'UBERLANDIA'
+  if (u.includes('7 LAGOAS') || u === 'HUB') return 'HUB'
+  return u
+}
+
+// Gera e baixa uma planilha (.xls; fallback .xlsx) a partir de array-de-arrays.
+function baixarPlanilha(nomeBase, aoa, sheetName) {
+  const ws = XLSX.utils.aoa_to_sheet(aoa)
+  const wb = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(wb, ws, String(sheetName).slice(0, 31))
+  let buf, ext
+  try { buf = XLSX.write(wb, { type: 'array', bookType: 'biff8' }); ext = 'xls' }
+  catch { buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' }); ext = 'xlsx' }
+  const url = URL.createObjectURL(new Blob([buf], { type: 'application/octet-stream' }))
+  const a = document.createElement('a')
+  a.href = url; a.download = `${nomeBase}.${ext}`; a.click()
+  URL.revokeObjectURL(url)
+}
 
 // Cache de módulo: sobrevive a remontagens (ex.: quando o filtro da página recarrega
 // a Dashboard). O gráfico NÃO depende do filtro da página nem busca de novo ao remontar
@@ -70,7 +101,12 @@ export default function GraficosAgenteMarcacao() {
   const [curva, setCurva] = useState('')
   const [emb, setEmb] = useState('')
   const [foco, setFoco] = useState('tudo')      // 'tudo' | 'out' | 'over'
+  const [stockout, setStockout] = useState('')  // '' = todos | 'sim' = só cesta foco (stockout)
+  const [sub1dia, setSub1dia] = useState(false) // só SKUs com cobertura < 1 dia de estoque
+  const [statusSel, setStatusSel] = useState(null) // status clicado no gráfico de portfólio (filtra a tabela)
+  const [busca, setBusca] = useState('')        // busca aproximada por descrição/sku
   const [sugestoes, setSugestoes] = useState(_cacheSug ?? [])
+  const [saldoFab, setSaldoFab] = useState({})  // `${canonFab}|${sku}` -> D2 (paletes) na fábrica
   const [loading, setLoading] = useState(!_cacheSug)
   const [erro, setErro] = useState(null)
 
@@ -95,15 +131,34 @@ export default function GraficosAgenteMarcacao() {
       .then(({ data }) => setUnidades(data ?? []))
   }, [])
 
+  // Saldo D2 por fábrica×SKU (marc_estoque_fabrica, Painel de Estoque CIA): base
+  // da coluna "Falta na Fábrica". Indexa por (fábrica canônica | sku) → soma do D2.
+  useEffect(() => {
+    supabase.from('marc_estoque_fabrica').select('fabrica_nome, sku, d2')
+      .then(({ data }) => {
+        const m = {}
+        for (const r of data ?? []) {
+          const key = `${canonFab(r.fabrica_nome)}|${String(r.sku)}`
+          m[key] = (m[key] ?? 0) + (Number(r.d2) || 0)
+        }
+        setSaldoFab(m)
+      })
+  }, [])
+
   // Busca só se não há cache (primeira vez). Remontagem pelo filtro da página reusa o cache.
   useEffect(() => { if (!_cacheSug) carregar() }, [carregar])
 
   const curvas = useMemo(() => [...new Set(sugestoes.map((s) => s.curva).filter((c) => c && c !== '?'))].sort(), [sugestoes])
   const embalagens = useMemo(() => [...new Set(sugestoes.map((s) => s.embalagem).filter(Boolean))].sort(), [sugestoes])
 
-  const filtradas = useMemo(() => sugestoes.filter((s) =>
-    (!cd || s.unidade_id === cd) && (!curva || s.curva === curva) && (!emb || s.embalagem === emb)),
-    [sugestoes, cd, curva, emb])
+  const filtradas = useMemo(() => {
+    const q = busca.trim().toLowerCase()   // busca aproximada: "corona" casa todo corona
+    return sugestoes.filter((s) =>
+      (!cd || s.unidade_id === cd) && (!curva || s.curva === curva) && (!emb || s.embalagem === emb) &&
+      (stockout !== 'sim' || s.cesta_foco) &&
+      (!sub1dia || (s.dias_atual != null && s.dias_atual < 1)) &&
+      (!q || `${s.descricao ?? ''} ${s.sku ?? ''}`.toLowerCase().includes(q)))
+  }, [sugestoes, cd, curva, emb, stockout, sub1dia, busca])
 
   // Consolida por SKU (soma os CDs quando o filtro é "Todos"), evitando duplicar item.
   const dispersao = useMemo(() => {
@@ -130,6 +185,52 @@ export default function GraficosAgenteMarcacao() {
     for (const s of filtradas) { const st = statusEstoque(s); c[st] = (c[st] ?? 0) + 1 }
     return ORDEM.map((st) => ({ status: st, qtd: c[st] ?? 0 }))
   }, [filtradas])
+
+  const nomeUnidade = useMemo(() => {
+    const m = {}; for (const u of unidades) m[u.id] = u.nome; return m
+  }, [unidades])
+
+  // Tabela do portfólio: uma linha por SKU×CD (como o gráfico conta), já com o
+  // status. Respeita todos os filtros superiores (via filtradas) e, se houver
+  // status selecionado no gráfico, só as linhas daquele status.
+  const tabela = useMemo(() => {
+    // Falta na Fábrica = mesma regra do Agente de Marcação (status_cia): saldo D2
+    // da fábrica < 10 pl, ou saldo < sugestão → Falta. Sem dado importado → '—'.
+    const temFab = Object.keys(saldoFab).length > 0
+    const rows = filtradas.map((s) => {
+      const fabKey = canonFab(s.fabrica)
+      let faltaFabrica = '—'
+      if (temFab && fabKey) {
+        const saldo = saldoFab[`${fabKey}|${String(s.sku)}`] ?? 0
+        faltaFabrica = (saldo < 10 || (s.paletes_sugeridos ?? 0) > saldo) ? 'Falta' : 'OK'
+      }
+      return {
+        unidade: nomeUnidade[s.unidade_id] ?? '—',
+        sku: String(s.sku),
+        descricao: s.descricao ?? '',
+        objetivo: s.obj_pl ?? 0,
+        maximo: s.max_pl ?? 0,
+        estoque: s.estoque_pl ?? 0,
+        d0: s.d0_paletes ?? 0,
+        d1: s.d1_paletes ?? 0,
+        faltaFabrica,
+        status: statusEstoque(s),
+      }
+    })
+    const filt = statusSel ? rows.filter((r) => r.status === statusSel) : rows
+    return filt.sort((a, b) =>
+      ORDEM.indexOf(a.status) - ORDEM.indexOf(b.status)
+      || a.unidade.localeCompare(b.unidade)
+      || a.sku.localeCompare(b.sku))
+  }, [filtradas, nomeUnidade, statusSel, saldoFab])
+
+  function exportarTabela() {
+    const header = ['Unidade (CD)', 'Código', 'Descrição', 'Qtd Paletes Objetivo',
+      'Qtd Paletes Máx', 'Estoque Real Palete', 'D0 (paletes)', 'D1 (paletes)', 'Falta na Fábrica', 'Status']
+    const rows = tabela.map((r) => [r.unidade, r.sku, r.descricao, r.objetivo, r.maximo, r.estoque, r.d0, r.d1, r.faltaFabrica, r.status])
+    const nome = `portfolio_estoque${statusSel ? '_' + statusSel.replace(/[^\w]+/g, '_') : ''}`
+    baixarPlanilha(nome, [header, ...rows], 'Portfólio')
+  }
 
   return (
     <>
@@ -159,6 +260,26 @@ export default function GraficosAgenteMarcacao() {
           <option value="out">Out (abaixo do objetivo)</option>
           <option value="over">Over (acima do máximo)</option>
         </select>
+        <select value={stockout} onChange={(e) => setStockout(e.target.value)}
+          title="Só SKUs da cesta foco (stockout)"
+          className="border border-cobeb-border rounded-lg px-2 py-1 text-xs bg-white">
+          <option value="">Stockout: todos</option>
+          <option value="sim">Stockout: sim (cesta foco)</option>
+        </select>
+        <label className="flex items-center gap-1.5 text-xs text-slate-600 border border-cobeb-border rounded-lg px-2 py-1 bg-white cursor-pointer"
+          title="Só SKUs com cobertura abaixo de 1 dia de estoque">
+          <input type="checkbox" checked={sub1dia} onChange={(e) => setSub1dia(e.target.checked)} />
+          <span className="font-semibold text-red-600">&lt; 1 dia</span>
+        </label>
+        <div className="relative flex-1 min-w-[150px] max-w-[240px]">
+          <input value={busca} onChange={(e) => setBusca(e.target.value)}
+            placeholder="Buscar produto (ex.: corona)"
+            className="w-full border border-cobeb-border rounded-lg pl-2 pr-6 py-1 text-xs" />
+          {busca && (
+            <button onClick={() => setBusca('')} title="Limpar"
+              className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-red-500 font-bold leading-none">×</button>
+          )}
+        </div>
         <button onClick={() => carregar()} disabled={loading}
           className="flex items-center gap-1.5 bg-cobeb-navy text-white rounded-lg px-2.5 py-1 text-xs font-semibold hover:bg-cobeb-navy/90 disabled:opacity-50 ml-auto">
           <RefreshCw size={13} className={loading ? 'animate-spin' : ''} /> Atualizar
@@ -208,18 +329,98 @@ export default function GraficosAgenteMarcacao() {
           <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-4">
             <p className="text-cobeb-text font-semibold text-sm mb-1">Situação do Portfólio — SKUs por status de estoque</p>
             <p className="text-slate-400 text-xs mb-3">Classificação pela cobertura de hoje vs. política (mín/obj/máx).</p>
+            <p className="text-slate-400 text-[11px] mb-2">Toque numa barra para filtrar a tabela abaixo por aquele status.</p>
             <ResponsiveContainer width="100%" height={280}>
               <BarChart data={portfolio} margin={{ top: 16, right: 12, left: 4, bottom: 4 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#eef2f7" />
                 <XAxis dataKey="status" tick={{ fontSize: 11 }} />
                 <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                <Tooltip formatter={(v) => [`${v} SKUs`, 'Qtd']} />
-                <Bar dataKey="qtd" radius={[4, 4, 0, 0]}>
+                <Tooltip formatter={(v) => [`${v} SKUs`, 'Qtd']} cursor={{ fill: '#f1f5f9' }} />
+                <Bar dataKey="qtd" radius={[4, 4, 0, 0]} cursor="pointer"
+                  onClick={(d) => {
+                    const st = d?.status ?? d?.payload?.status
+                    setStatusSel((prev) => (prev === st ? null : st))
+                  }}>
                   <LabelList dataKey="qtd" position="top" style={{ fontSize: 11, fill: '#334155', fontWeight: 700 }} />
-                  {portfolio.map((p) => <Cell key={p.status} fill={CORES[p.status]} />)}
+                  {portfolio.map((p) => (
+                    <Cell key={p.status} fill={CORES[p.status]}
+                      fillOpacity={statusSel && statusSel !== p.status ? 0.3 : 1} />
+                  ))}
                 </Bar>
               </BarChart>
             </ResponsiveContainer>
+          </div>
+
+          {/* Tabela do portfólio (clica na barra acima p/ filtrar por status) */}
+          <div className="bg-white rounded-2xl border border-cobeb-border shadow-sm p-4">
+            <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
+              <div>
+                <p className="text-cobeb-text font-semibold text-sm">Detalhe do Portfólio por SKU</p>
+                <p className="text-slate-400 text-xs">
+                  {tabela.length} linha{tabela.length !== 1 ? 's' : ''}
+                  {statusSel ? <> · filtrando por <b style={{ color: CORES[statusSel] }}>{statusSel}</b></> : ' · todos os status'}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                {statusSel && (
+                  <button onClick={() => setStatusSel(null)}
+                    className="text-xs font-semibold text-cobeb-navy border border-cobeb-border rounded-lg px-2.5 py-1 hover:bg-slate-50">
+                    Limpar status ×
+                  </button>
+                )}
+                <button onClick={exportarTabela} disabled={tabela.length === 0}
+                  className="flex items-center gap-1.5 text-xs font-semibold text-white bg-emerald-600 rounded-lg px-2.5 py-1 hover:bg-emerald-700 disabled:opacity-50">
+                  <Download size={13} /> Exportar .xls
+                </button>
+              </div>
+            </div>
+            <div className="overflow-x-auto max-h-[480px] overflow-y-auto">
+              <table className="w-full text-xs border-collapse">
+                <thead className="sticky top-0 z-10 bg-cobeb-sky text-cobeb-text">
+                  <tr>
+                    <th className="text-left font-semibold px-2 py-2">Unidade (CD)</th>
+                    <th className="text-left font-semibold px-2 py-2">Código</th>
+                    <th className="text-left font-semibold px-2 py-2 min-w-[160px]">Descrição</th>
+                    <th className="text-right font-semibold px-2 py-2">Qtd Paletes Objetivo</th>
+                    <th className="text-right font-semibold px-2 py-2">Qtd Paletes Máx</th>
+                    <th className="text-right font-semibold px-2 py-2">Estoque Real Palete</th>
+                    <th className="text-right font-semibold px-2 py-2">D0 (paletes)</th>
+                    <th className="text-right font-semibold px-2 py-2">D1 (paletes)</th>
+                    <th className="text-center font-semibold px-2 py-2">Falta na Fábrica</th>
+                    <th className="text-center font-semibold px-2 py-2">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tabela.length === 0 ? (
+                    <tr><td colSpan={10} className="text-center text-slate-400 py-6">Nenhum SKU para os filtros atuais.</td></tr>
+                  ) : tabela.map((r, i) => (
+                    <tr key={`${r.unidade}-${r.sku}-${i}`} className="border-b border-cobeb-border/50 hover:bg-slate-50">
+                      <td className="px-2 py-1.5 text-cobeb-text">{r.unidade}</td>
+                      <td className="px-2 py-1.5 text-slate-600">{r.sku}</td>
+                      <td className="px-2 py-1.5 text-slate-600">{r.descricao}</td>
+                      <td className="px-2 py-1.5 text-right text-amber-600 font-medium">{fmt(r.objetivo)}</td>
+                      <td className="px-2 py-1.5 text-right text-blue-500 font-medium">{fmt(r.maximo)}</td>
+                      <td className="px-2 py-1.5 text-right text-cobeb-navy font-semibold">{fmt(r.estoque)}</td>
+                      <td className="px-2 py-1.5 text-right text-emerald-600">{fmt(r.d0)}</td>
+                      <td className="px-2 py-1.5 text-right text-teal-600">{fmt(r.d1)}</td>
+                      <td className="px-2 py-1.5 text-center">
+                        {r.faltaFabrica === 'Falta' ? (
+                          <span className="inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold bg-red-100 text-red-700 border border-red-200">Falta</span>
+                        ) : r.faltaFabrica === 'OK' ? (
+                          <span className="inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-700 border border-emerald-200">OK</span>
+                        ) : <span className="text-slate-400">—</span>}
+                      </td>
+                      <td className="px-2 py-1.5 text-center">
+                        <span className="inline-block px-2 py-0.5 rounded-full text-[11px] font-semibold text-white whitespace-nowrap"
+                          style={{ backgroundColor: CORES[r.status] }}>
+                          {r.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </>
       )}

@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback, Fragment } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef, Fragment } from 'react'
 import {
   PackageSearch, LogOut, LayoutGrid, RefreshCw, AlertCircle, Target, CheckCircle2, CalendarRange, Truck, Download, DownloadCloud, FileText, Copy, Check,
 } from 'lucide-react'
@@ -8,7 +8,8 @@ import { useAuth } from '../contexts/AuthContext'
 import { supabase } from '../lib/supabase'
 import { fetchInChunks } from '../lib/dbChunk'
 import { carregarDadosMarcacao, carregarMarcacaoValidacao } from '../lib/marcacao/loader'
-import { sugerirPuxadaDiaria, validarMarcacao } from '../lib/marcacao/calculo'
+import { sugerirPuxadaDiaria, validarMarcacao, LEAD_TIME_DIAS } from '../lib/marcacao/calculo'
+import { lerCache, gravarCache, chaveSugestao, chaveValidacao } from '../lib/marcacao/cache'
 import { gerarOrdemColetaPdf } from '../lib/ordemColetaPdf'
 
 // Gera os horários de islote a partir do intervalo (min). 60 → 00:00-01:00 …
@@ -29,14 +30,32 @@ const fmt = (n) => Number(n ?? 0).toLocaleString('pt-BR', { maximumFractionDigit
 const nd = (v) => (v == null || v >= 999 ? '—' : fmt(v))   // dias
 const nc = (v) => (v == null ? '—' : fmt(v))                // caixas
 
-// Cor da cobertura (dias) vs política. Folga de 2 dias (lead time): dá atenção
-// antes de chegar no limite. azul=excesso · vermelho=perto do mín · amarelo=perto
-// do obj · verde=saudável.
+// Reduz um nome de fábrica a um token canônico — casa a origem da alocação
+// ("CDR Sete Lagoas", "F. Minas", "F. Nova Minas", "C. Uberlandia") com o nome
+// da planilha de saldo ("Sete Lagoas", "F. Minas", "F. Nova Minas",
+// "C. Uberlândia", "7 Lagoas"). "Nova Minas" é checado ANTES de "Minas".
+function canonFab(s) {
+  const u = String(s ?? '').toUpperCase()
+    .replace(/[ÂÁÀÃÄ]/g, 'A').replace(/[ÉÊÈË]/g, 'E').replace(/[ÍÎÌÏ]/g, 'I')
+    .replace(/[ÓÔÒÕÖ]/g, 'O').replace(/[ÚÛÙÜ]/g, 'U').replace(/Ç/g, 'C')
+    .replace(/\s+/g, ' ').trim()
+  if (!u) return ''
+  if (u.includes('NOVA MINAS')) return 'NOVA_MINAS'
+  if (u.includes('MINAS')) return 'MINAS'
+  if (u.includes('SETE LAGOAS') || u === 'CDR') return 'SETE_LAGOAS'
+  if (u.includes('UBERLAND')) return 'UBERLANDIA'
+  if (u.includes('7 LAGOAS') || u === 'HUB') return 'HUB'
+  return u
+}
+
+// Cor da cobertura (dias) vs política. Folga = lead time (LEAD_TIME_DIAS, hoje D+3):
+// dá atenção antes de chegar no limite. azul=excesso · vermelho=perto do mín ·
+// amarelo=perto do obj · verde=saudável.
 function corDias(dias, min, obj, max) {
   if (dias == null || dias >= 999) return 'text-slate-500'
   if (max != null && max < 999 && dias > max) return 'bg-blue-100 text-blue-700 font-semibold'
-  if (dias <= (min ?? 0) + 2) return 'bg-red-100 text-red-700 font-semibold'
-  if (dias <= (obj ?? 7) + 2) return 'bg-amber-100 text-amber-700 font-semibold'
+  if (dias <= (min ?? 0) + LEAD_TIME_DIAS) return 'bg-red-100 text-red-700 font-semibold'
+  if (dias <= (obj ?? 7) + LEAD_TIME_DIAS) return 'bg-amber-100 text-amber-700 font-semibold'
   return 'bg-emerald-100 text-emerald-700 font-semibold'
 }
 
@@ -75,6 +94,9 @@ function Linha({ s, nomeCD }) {
         {s.venda_tendencia === 'estavel' && <span className="text-slate-400" title="em linha com a média de 3 meses">≈</span>}
         {!s.venda_tendencia && <span className="text-slate-300">—</span>}
       </td>
+      <td className="px-2 py-1.5 text-right tabular-nums text-slate-600" title="Saldo D2 na fábrica que abastece o CD (paletes)">
+        {s.saldo_cia_pl == null ? '—' : fmt(s.saldo_cia_pl)}
+      </td>
       <td className="px-2 py-1.5 text-center tabular-nums whitespace-nowrap"
         title={s.politica_padrao ? 'Política padrão 4/10/14 — SKU sem cadastro no Painel, mas com demanda' : undefined}>
         <span className={s.politica_padrao ? 'text-violet-600 font-semibold' : 'text-slate-400'}>
@@ -82,6 +104,11 @@ function Linha({ s, nomeCD }) {
         </span>
       </td>
       <td className="px-2 py-1.5 text-right tabular-nums font-black text-cobeb-navy">{s.paletes_sugeridos || '—'}</td>
+      <td className="px-2 py-1.5 text-center whitespace-nowrap">
+        {s.status_cia === 'OK' && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-emerald-100 text-emerald-700 border-emerald-200">OK</span>}
+        {s.status_cia === 'FALTA CIA' && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full border bg-red-100 text-red-700 border-red-200">Falta Cia</span>}
+        {!s.status_cia && <span className="text-slate-300">—</span>}
+      </td>
     </tr>
   )
 }
@@ -137,6 +164,16 @@ const hojeISO = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
+// "DD/MM HH:MM" a partir de um ISO guardado no cache (última atualização).
+const fmtDataHora = (iso) => {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (isNaN(d)) return ''
+  const dia = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`
+  const hora = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  return `${dia} ${hora}`
+}
+
 // Cor do status da validação da marcação.
 function corStatus(status) {
   if (!status) return 'bg-slate-100 text-slate-600 border-slate-200'
@@ -166,6 +203,11 @@ export default function AgenteMarcacao() {
   const [erro, setErro] = useState(null)
   const [sugestoes, setSugestoes] = useState([])
   const [dataRef, setDataRef] = useState(null)
+  const [ultimaAtualizacao, setUltimaAtualizacao] = useState(null) // ISO do último carregamento/sync
+  // Dados brutos (11 tabelas) já carregados nesta sessão — reaproveitados entre
+  // Sugestão e Validação para não refazer a busca pesada. Fora do estado para
+  // não disparar re-render; a validade é o data_ref.
+  const dadosRef = useRef(null) // { unidade, data_ref, dados }
   const [mostrarTodos, setMostrarTodos] = useState(false)
   const [porFabrica, setPorFabrica] = useState(false)
   const [soComDemanda, setSoComDemanda] = useState(false)  // filtra SKUs com demanda aprovada
@@ -187,6 +229,10 @@ export default function AgenteMarcacao() {
   const [salvandoAg, setSalvandoAg] = useState(null)     // numero_pedido salvando
   const [urgFiltro, setUrgFiltro] = useState(null)       // card de urgência selecionado (Sugestão)
   const [statusFiltro, setStatusFiltro] = useState(null) // card de status selecionado (Validar)
+  const [minDiasApos, setMinDiasApos] = useState('')     // filtro "Dias após >" (Validar)
+  const [minDiasD01, setMinDiasD01] = useState('')       // filtro "Dias c/ D0/D1 >" (Sugestão)
+  const [saldoFab, setSaldoFab] = useState({})           // `${canonFab}|${sku}` -> D2 (paletes) na fábrica
+  const [ciaFiltro, setCiaFiltro] = useState('TODOS')    // TODOS | OK | FALTA (status na cia)
   // Validar Marcação
   const [dataVal, setDataVal] = useState(hojeISO())
   const [valLoading, setValLoading] = useState(false)
@@ -210,12 +256,25 @@ export default function AgenteMarcacao() {
     return m
   }, [unidades])
 
-  const carregar = useCallback(async (unidadeId) => {
+  const carregar = useCallback(async (unidadeId, { force = false } = {}) => {
     setLoading(true); setErro(null)
     try {
-      const dados = await carregarDadosMarcacao(supabase, { unidadeId: unidadeId || undefined })
-      setSugestoes(sugerirPuxadaDiaria(dados))
+      // Reaproveita os dados já carregados nesta sessão (mesmo CD) a menos que
+      // seja um reload forçado (botão Recarregar / Buscar estoque / versão nova).
+      let dados = (!force && dadosRef.current?.unidade === (unidadeId || ''))
+        ? dadosRef.current.dados
+        : null
+      if (!dados) {
+        dados = await carregarDadosMarcacao(supabase, { unidadeId: unidadeId || undefined })
+        dadosRef.current = { unidade: unidadeId || '', data_ref: dados._data_ref, dados }
+      }
+      const sug = sugerirPuxadaDiaria(dados)
+      const agora = new Date().toISOString()
+      setSugestoes(sug)
       setDataRef(dados._data_ref)
+      setUltimaAtualizacao(agora)
+      // Guarda só o resultado calculado + a versão do estoque para abrir instantâneo
+      gravarCache(chaveSugestao(unidadeId), { data_ref: dados._data_ref, sugestoes: sug, atualizadoEm: agora })
     } catch (e) {
       // "falha vira nada aconteceu" é o pecado deste sistema: mostrar sempre o erro.
       setErro(e?.message ?? 'Erro ao carregar os dados.')
@@ -235,8 +294,10 @@ export default function AgenteMarcacao() {
       if (error) throw error
       if (data?.ok === false) throw new Error(data.erro || 'Falha ao sincronizar.')
       const dr = data?.data_ref ? data.data_ref.split('-').reverse().join('/') : '—'
-      setSyncMsg({ ok: true, texto: `Painel sincronizado — estoque de ${dr}.` })
-      await carregar(unidadeSel)
+      const hora = new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+      setSyncMsg({ ok: true, texto: `Painel sincronizado — estoque de ${dr} às ${hora}.` })
+      dadosRef.current = null                 // invalida os dados em memória: versão nova
+      await carregar(unidadeSel, { force: true })
     } catch (e) {
       setSyncMsg({ ok: false, texto: `Não foi possível buscar o estoque: ${e?.message ?? e}` })
     } finally {
@@ -249,16 +310,63 @@ export default function AgenteMarcacao() {
       .then(({ data }) => setUnidades(data ?? []))
   }, [])
 
-  useEffect(() => { carregar(unidadeSel) }, [unidadeSel, carregar])
+  // Saldo D2 por fábrica×produto (marc_estoque_fabrica, aba Importação). Indexa
+  // por (fábrica canônica | sku) → soma do D2 em paletes, p/ o Status na Cia.
+  useEffect(() => {
+    supabase.from('marc_estoque_fabrica').select('fabrica_nome, sku, d2')
+      .then(({ data }) => {
+        const m = {}
+        for (const r of data ?? []) {
+          const key = `${canonFab(r.fabrica_nome)}|${String(r.sku)}`
+          m[key] = (m[key] ?? 0) + (Number(r.d2) || 0)
+        }
+        setSaldoFab(m)
+      })
+  }, [])
+
+  // Abre instantâneo com o cache e só recarrega se a versão do estoque mudou.
+  useEffect(() => {
+    let cancelado = false
+    async function init() {
+      const cache = lerCache(chaveSugestao(unidadeSel))
+      if (cache) {
+        setSugestoes(cache.sugestoes || [])
+        setDataRef(cache.data_ref || null)
+        setUltimaAtualizacao(cache.atualizadoEm || null)
+      }
+      // Checagem leve: só o último data_ref do estoque (1 linha), sem puxar tudo.
+      const { data: dr } = await supabase.from('pe_estoque')
+        .select('data_ref').order('data_ref', { ascending: false }).limit(1).maybeSingle()
+      if (cancelado) return
+      const atual = dr?.data_ref ?? null
+      // Recarrega (busca + recalcula) só quando não há cache ou a versão mudou.
+      if (!cache || cache.data_ref !== atual) {
+        carregar(unidadeSel, { force: true })
+      }
+    }
+    init()
+    return () => { cancelado = true }
+  }, [unidadeSel, carregar])
 
   const carregarValidacao = useCallback(async (unidadeId, data) => {
     setValLoading(true); setValErro(null)
     try {
-      const [dados, marc] = await Promise.all([
-        carregarDadosMarcacao(supabase, { unidadeId: unidadeId || undefined }),
-        carregarMarcacaoValidacao(supabase, { unidadeId: unidadeId || undefined, data }),
-      ])
-      setResultados(validarMarcacao(marc, dados, new Set(), { hoje: new Date() }))
+      // Mostra o resultado em cache deste (CD, dia) na hora.
+      const cache = lerCache(chaveValidacao(unidadeId, data))
+      if (cache) setResultados(cache.resultados || [])
+
+      // Reaproveita os dados pesados já carregados pela Sugestão (mesmo CD); só
+      // as marcações do dia são próprias da validação. Evita refazer as 11 tabelas.
+      const marcP = carregarMarcacaoValidacao(supabase, { unidadeId: unidadeId || undefined, data })
+      let dados = dadosRef.current?.unidade === (unidadeId || '') ? dadosRef.current.dados : null
+      if (!dados) {
+        dados = await carregarDadosMarcacao(supabase, { unidadeId: unidadeId || undefined })
+        dadosRef.current = { unidade: unidadeId || '', data_ref: dados._data_ref, dados }
+      }
+      const marc = await marcP
+      const res = validarMarcacao(marc, dados, new Set(), { hoje: new Date() })
+      setResultados(res)
+      gravarCache(chaveValidacao(unidadeId, data), { data_ref: dados._data_ref, resultados: res })
     } catch (e) {
       setValErro(e?.message ?? 'Erro ao validar a marcação.')
       setResultados([])
@@ -280,32 +388,60 @@ export default function AgenteMarcacao() {
     return c
   }, [resultados])
 
-  const resultadosVis = useMemo(
-    () => (statusFiltro ? resultados.filter((r) => statusBucket(r.status) === statusFiltro) : resultados),
-    [resultados, statusFiltro],
-  )
+  const resultadosVis = useMemo(() => {
+    let base = statusFiltro ? resultados.filter((r) => statusBucket(r.status) === statusFiltro) : resultados
+    // Filtro "Dias após >": só itens com cobertura pós-marcação acima do número
+    // digitado (exclui 999 = sem giro, que a coluna mostra como "—").
+    const min = parseFloat(String(minDiasApos).replace(',', '.'))
+    if (Number.isFinite(min)) base = base.filter((r) => r.dias_apos < 999 && Number(r.dias_apos) > min)
+    return base
+  }, [resultados, statusFiltro, minDiasApos])
 
   // Universo após os filtros de CONTEÚDO (demanda, cesta foco, abaixo do mínimo).
   // NÃO aplica a seleção de urgência (os cards são o seletor) nem "mostrar todos".
   // É a base tanto dos cards de resumo quanto da tabela.
+  // Anexa o saldo D2 da fábrica do CD e o Status na Cia a cada sugestão.
+  //   • saldo < 10 paletes            → FALTA CIA
+  //   • saldo ≥ 10 e sugestão ≤ saldo → OK
+  //   • saldo ≥ 10 e sugestão > saldo → FALTA CIA
+  // Sem dado de saldo (nada importado ou SKU/fábrica sem linha) → status nulo ("—").
+  const sugestoesComCia = useMemo(() => {
+    const temDados = Object.keys(saldoFab).length > 0
+    return sugestoes.map((s) => {
+      const fabKey = canonFab(s.fabrica)
+      if (!temDados || !fabKey) return { ...s, saldo_cia_pl: null, status_cia: null }
+      const saldo = saldoFab[`${fabKey}|${String(s.sku)}`] ?? 0
+      const status_cia = saldo < 10 ? 'FALTA CIA' : (s.paletes_sugeridos > saldo ? 'FALTA CIA' : 'OK')
+      return { ...s, saldo_cia_pl: saldo, status_cia }
+    })
+  }, [sugestoes, saldoFab])
+
   const filtradas = useMemo(() => {
-    let base = sugestoes
+    let base = sugestoesComCia
     if (soComDemanda) base = base.filter((s) => s.tem_demanda)
     if (soCestaFoco) base = base.filter((s) => s.cesta_foco)
     // Dias Real < mínimo (estrito): dias_atual 999 = sem giro, não conta.
     if (soAbaixoMin) base = base.filter((s) => s.min_dias > 0 && s.dias_atual < 999 && s.dias_atual < s.min_dias)
+    if (ciaFiltro === 'OK') base = base.filter((s) => s.status_cia === 'OK')
+    else if (ciaFiltro === 'FALTA') base = base.filter((s) => s.status_cia === 'FALTA CIA')
     return base
-  }, [sugestoes, soComDemanda, soCestaFoco, soAbaixoMin])
+  }, [sugestoesComCia, soComDemanda, soCestaFoco, soAbaixoMin, ciaFiltro])
 
   const visiveis = useMemo(() => {
     // Card selecionado vence: mostra aquela urgência mesmo sem "mostrar todos"
     // (importante p/ OK, SEM HISTÓRICO e SEM POLÍTICA, que não são acionáveis).
-    if (urgFiltro) return filtradas.filter((s) => s.urgencia === urgFiltro)
     // Recortes específicos (cesta foco / abaixo do mínimo) mostram TUDO que casa,
     // inclusive não-acionáveis — senão o item buscado (ex.: cesta foco SEM POLÍTICA) some.
-    if (soCestaFoco || soAbaixoMin) return filtradas
-    return mostrarTodos ? filtradas : filtradas.filter((s) => ACIONAVEIS.has(s.urgencia))
-  }, [filtradas, mostrarTodos, urgFiltro, soCestaFoco, soAbaixoMin])
+    let base
+    if (urgFiltro) base = filtradas.filter((s) => s.urgencia === urgFiltro)
+    else if (soCestaFoco || soAbaixoMin) base = filtradas
+    else base = mostrarTodos ? filtradas : filtradas.filter((s) => ACIONAVEIS.has(s.urgencia))
+    // Filtro "Dias c/ D0/D1 >": só itens com cobertura acima do número digitado
+    // (exclui 999 = sem giro, que a coluna mostra como "—").
+    const min = parseFloat(String(minDiasD01).replace(',', '.'))
+    if (Number.isFinite(min)) base = base.filter((s) => s.dias_com_d01 < 999 && Number(s.dias_com_d01) > min)
+    return base
+  }, [filtradas, mostrarTodos, urgFiltro, soCestaFoco, soAbaixoMin, minDiasD01])
 
   // Cards de resumo seguem os filtros de conteúdo (via filtradas), mas ignoram a
   // seleção de urgência — senão clicar num card zeraria os outros.
@@ -719,7 +855,7 @@ export default function AgenteMarcacao() {
                 {unidades.map((u) => <option key={u.id} value={u.id}>{u.nome}</option>)}
               </select>
 
-              <button onClick={() => carregar(unidadeSel)} disabled={loading}
+              <button onClick={() => carregar(unidadeSel, { force: true })} disabled={loading}
                 className="flex items-center gap-1.5 bg-cobeb-navy text-white rounded-lg px-2.5 py-1 text-xs font-semibold hover:bg-cobeb-navy/90 disabled:opacity-50"
                 title="Recarrega a sugestão com o estoque já gravado no banco">
                 <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
@@ -741,6 +877,25 @@ export default function AgenteMarcacao() {
               <label className="flex items-center gap-1.5 text-xs text-slate-600 ml-auto" title="Dias Real abaixo do mínimo da política">
                 <input type="checkbox" checked={soAbaixoMin} onChange={(e) => setSoAbaixoMin(e.target.checked)} />
                 <span className="text-red-600 font-bold">▼</span> Abaixo do mínimo
+              </label>
+
+              <label className="flex items-center gap-1 text-xs text-slate-600" title="Mostrar só itens com Dias c/ D0/D1 acima deste número (overstock)">
+                Dias c/ D0/D1 &gt;
+                <input type="number" min="0" value={minDiasD01} onChange={(e) => setMinDiasD01(e.target.value)}
+                  placeholder="—" className="w-14 border border-cobeb-border rounded-lg px-2 py-1 text-xs text-right text-cobeb-text" />
+                {minDiasD01 !== '' && (
+                  <button onClick={() => setMinDiasD01('')} title="Limpar" className="text-slate-400 hover:text-red-500 font-bold leading-none">×</button>
+                )}
+              </label>
+
+              <label className="flex items-center gap-1 text-xs text-slate-600" title="Status na cia: saldo D2 da fábrica do CD vs sugestão (falta se saldo < 10 pl ou se a sugestão não cabe no saldo)">
+                Cia:
+                <select value={ciaFiltro} onChange={(e) => setCiaFiltro(e.target.value)}
+                  className="border border-cobeb-border rounded-lg px-2 py-1 text-xs text-cobeb-text bg-white">
+                  <option value="TODOS">Todos</option>
+                  <option value="OK">OK</option>
+                  <option value="FALTA">Com falta</option>
+                </select>
               </label>
 
               <label className="flex items-center gap-1.5 text-xs text-slate-600" title="Só produtos de stockout (cesta foco)">
@@ -766,6 +921,7 @@ export default function AgenteMarcacao() {
               {dataRef && (
                 <span className="text-[11px] text-slate-400 w-full sm:w-auto flex items-center gap-1">
                   <CalendarRange size={12} /> Estoque de {dataRef.split('-').reverse().join('/')}
+                  {ultimaAtualizacao && ` · atualizado ${fmtDataHora(ultimaAtualizacao)}`}
                 </span>
               )}
             </div>
@@ -845,8 +1001,10 @@ export default function AgenteMarcacao() {
                         <th className="text-right px-2 py-1.5 font-semibold">Venda/dia (cx)</th>
                         <th className="text-right px-2 py-1.5 font-semibold">Venda Pond. (cx)</th>
                         <th className="text-center px-2 py-1.5 font-semibold">Tend.</th>
+                        <th className="text-right px-2 py-1.5 font-semibold">Saldo Cia (D2)</th>
                         <th className="text-center px-2 py-1.5 font-semibold">Min/Obj/Máx</th>
                         <th className="text-right px-2 py-1.5 font-semibold">Paletes</th>
+                        <th className="text-center px-2 py-1.5 font-semibold">Status Cia</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -854,7 +1012,7 @@ export default function AgenteMarcacao() {
                         ? grupos.map((g) => (
                             <Fragment key={g.fab}>
                               <tr className="bg-cobeb-navy/5 border-y border-cobeb-navy/10">
-                                <td colSpan={19} className="px-2 py-1.5 font-bold text-cobeb-navy">
+                                <td colSpan={21} className="px-2 py-1.5 font-bold text-cobeb-navy">
                                   ▶ {g.fab}
                                   <span className="ml-2 font-normal text-slate-500">· {g.rows.length} SKU · {fmt(g.totalPal)} paletes</span>
                                 </td>
@@ -1012,6 +1170,15 @@ export default function AgenteMarcacao() {
                 className="flex items-center gap-1.5 bg-cobeb-navy text-white rounded-lg px-2.5 py-1 text-xs font-semibold hover:bg-cobeb-navy/90 disabled:opacity-50">
                 <RefreshCw size={13} className={valLoading ? 'animate-spin' : ''} /> Validar
               </button>
+
+              <label className="flex items-center gap-1 text-xs text-slate-600 ml-auto" title="Mostrar só itens com Dias após acima deste número (overstock)">
+                Dias após &gt;
+                <input type="number" min="0" value={minDiasApos} onChange={(e) => setMinDiasApos(e.target.value)}
+                  placeholder="—" className="w-14 border border-cobeb-border rounded-lg px-2 py-1 text-xs text-right text-cobeb-text" />
+                {minDiasApos !== '' && (
+                  <button onClick={() => setMinDiasApos('')} title="Limpar" className="text-slate-400 hover:text-red-500 font-bold leading-none">×</button>
+                )}
+              </label>
             </div>
 
             {valErro && (

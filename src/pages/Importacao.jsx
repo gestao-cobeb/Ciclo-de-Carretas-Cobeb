@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import {
   Upload, FileSpreadsheet, Trash2, RefreshCw,
-  AlertCircle, CheckCircle2, X, Database, AlertTriangle, Package, Download, Tag, TrendingUp, ArrowLeftRight, BarChart3,
+  AlertCircle, CheckCircle2, X, Database, AlertTriangle, Package, Download, Tag, TrendingUp, ArrowLeftRight, BarChart3, Warehouse,
 } from 'lucide-react'
 import * as XLSX from 'xlsx'
 import AdminLayout from '../components/AdminLayout'
@@ -10,7 +10,7 @@ import { fetchInChunks } from '../lib/dbChunk'
 import { useAuth } from '../contexts/AuthContext'
 import { lerLinhasComCelulas, textoIdCelula, numeroCelula } from '../lib/planilha'
 import ImportCardMarcacao from '../components/ImportCardMarcacao'
-import { parseAlocacao, parseCurvaAbc, parseVendaPonderada } from '../lib/marcacao/importers'
+import { parseAlocacao, parseCurvaAbc, parseVendaPonderada, parseEstoqueFabrica } from '../lib/marcacao/importers'
 
 const FILE_PATTERN      = /^BASE_(\d{2})-(\d{2})-(\d{4})\.xlsx$/i
 const FILE_PATTERN_PROD = /^\d{2}\.\d{2}\.xlsx$/i
@@ -1705,6 +1705,21 @@ export default function Importacao() {
             select: 'revenda, sku, descricao, venda_3m, venda_2m, venda_1m, venda_ponderada_dia',
             header: ['Unidade', 'sku', 'descricao', 'Venda dia Ultimo 3 mês', 'Venda dia Ultimo 2 mês', 'Venda dia Ultimo  mês', 'venda_ponderada_dia'],
             mapRow: (r) => [r.revenda, r.sku, r.descricao, r.venda_3m, r.venda_2m, r.venda_1m, r.venda_ponderada_dia],
+          }}
+        />
+        <ImportCardMarcacao
+          titulo="Saldo Fábrica"
+          descricao="Arquivo ESTOQUE FÁBRICA.xlsx — saldo por fábrica e produto, em paletes"
+          Icon={Warehouse}
+          cor="bg-amber-600"
+          tabela="marc_estoque_fabrica"
+          parseFn={parseEstoqueFabrica}
+          avisoSemCD={false}
+          exportSpec={{
+            filename: 'Estoque Fábrica.xlsx',
+            select: 'fabrica_codigo, sku, descricao, d0, transito, marc_d0, marc_d1, marc_d2, forn_d0, forn_d1, forn_d2, d2',
+            header: ['FÁB', 'Cód + Produto', 'D0', 'Trânsito', 'Marc (D0)', 'Marc (D1)', 'Marc (D2)', 'Forn (D0)', 'Forn (D1)', 'Forn (D2)', 'D2'],
+            mapRow: (r) => [r.fabrica_codigo, `${r.sku} - ${r.descricao}`, r.d0, r.transito, r.marc_d0, r.marc_d1, r.marc_d2, r.forn_d0, r.forn_d1, r.forn_d2, r.d2],
           }}
         />
       </div>
